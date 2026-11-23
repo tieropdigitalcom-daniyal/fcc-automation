@@ -1,0 +1,9 @@
+scenario,year,period,entity,account,currency,view,movement,data_source,consolidation,intercompany,product,amount
+Actual,FY26,Nov,US01,Cash,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,1000.01
+Actual,FY26,Nov,US01,Equity,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,-1000.00
+Actual,FY26,Nov,US01,IC_AR,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,US02,No_Product,125.00
+Actual,FY26,Nov,US01,IC_Offset,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,-125.00
+Actual,FY26,Nov,US02,Cash,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,800.00
+Actual,FY26,Nov,US02,Equity,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,-800.00
+Actual,FY26,Nov,US02,IC_AP,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,US01,No_Product,-125.00
+Actual,FY26,Nov,US02,IC_Offset,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,125.00

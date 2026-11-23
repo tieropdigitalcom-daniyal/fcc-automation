@@ -9,14 +9,19 @@ from pathlib import Path
 
 EXCLUDED_DIRECTORIES = {
     ".git", ".venv", "node_modules", ".next", "runtime", "__pycache__",
-    ".pytest_cache", ".hypothesis", "test-results", "playwright-report",
+    ".pytest_cache", ".hypothesis", "test-results", "playwright-report", ".fccs-data", ".cache",
 }
-EXCLUDED_SUFFIXES = {".pyc", ".tsbuildinfo", ".pem", ".key", ".p12", ".pfx"}
+EXCLUDED_SUFFIXES = {".pyc", ".tsbuildinfo", ".pem", ".key", ".p12", ".pfx", ".log"}
 
 
 def source_files(root):
     for directory, children, filenames in os.walk(root):
-        children[:] = sorted(name for name in children if name not in EXCLUDED_DIRECTORIES)
+        children[:] = sorted(
+            name for name in children
+            if name not in EXCLUDED_DIRECTORIES
+            and not (Path(directory) / name).is_symlink()
+            and not (Path(directory) / name).is_junction()
+        )
         for name in sorted(filenames):
             path = Path(directory) / name
             if path.is_symlink() or path.suffix in EXCLUDED_SUFFIXES:

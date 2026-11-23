@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 node_modules/
 .next/
@@ -8,5 +10,13 @@ __pycache__/
 *.pyc
 *.tsbuildinfo
 runtime/
+.fccs-data/
+.env.local
 test-results/
 playwright-report/
+.cache/
+*.log
+*.pem
+*.key
+*.p12
+*.pfx

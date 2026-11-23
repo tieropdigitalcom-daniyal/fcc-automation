@@ -1,11 +1,13 @@
 name: verify
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - run: pip install -r requirements.lock
@@ -18,13 +20,55 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      - run: npm test
       - run: npm run typecheck
       - run: npm run build
       - run: npm audit --audit-level=moderate
+      - run: npx playwright install --with-deps chromium
+      - name: Browser regressions
+        env:
+          E2E_BROWSER: chromium
+          E2E_BASE_URL: http://127.0.0.1:3100
+          FCCS_MODE: demo
+          FCCS_PUBLIC_ORIGIN: http://127.0.0.1:3100
+        run: |
+          npm start -- --hostname 127.0.0.1 --port 3100 > /tmp/fccs-web.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3100/api/studio/health; then break; fi
+            sleep 1
+          done
+          npm run test:e2e
+  file-workbench-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: studio_test
+          POSTGRES_PASSWORD: synthetic_ci_password
+          POSTGRES_DB: studio_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+        env:
+          FCCS_TEST_DATABASE_URL: postgresql://studio_test:synthetic_ci_password@127.0.0.1:5432/studio_test

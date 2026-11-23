@@ -1,0 +1,9 @@
+source_id,record_id,journal_id,scenario,year,period,entity,account,currency,view,movement,data_source,consolidation,intercompany,product,amount
+ERP_US01,US01-1,J-US01,Actual,FY26,Nov,US01, Cash,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,1000.00
+ERP_US01,US01-2,J-US01,Actual,FY26,Nov,US01,Equity,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,-1000.00
+ERP_US01,US01-3,J-US01,Actual,FY26,Nov,US01,IC_AR,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,US02,No_Product,125.00
+ERP_US01,US01-4,J-US01,Actual,FY26,Nov,US01,IC_Offset,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,-125.00
+ERP_US02,US02-1,J-US02,Actual,FY26,Nov,US02,Cash,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,800.00
+ERP_US02,US02-2,J-US02,Actual,FY26,Nov,US02,Equity,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,-800.00
+ERP_US02,US02-3,J-US02,Actual,FY26,Nov,US02,IC_AP,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,US01,No_Product,-125.00
+ERP_US02,US02-4,J-US02,Actual,FY26,Nov,US02,IC_Offset,USD,FCCS_Periodic,FCCS_Mvmts_NetIncome,FCCS_Data Input,FCCS_Entity Input,FCCS_No Intercompany,No_Product,125.00

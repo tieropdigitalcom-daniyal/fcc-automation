@@ -1,0 +1,164 @@
+{
+  "name": "Synthetic US close",
+  "application": "YOUR_FCCS_APP",
+  "cube": "Consol",
+  "dimensions": {
+    "scenario": [
+      "Actual"
+    ],
+    "year": [
+      "FY26"
+    ],
+    "period": [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec"
+    ],
+    "entity": [
+      "US01",
+      "US02"
+    ],
+    "account": [
+      "Cash",
+      "Equity",
+      "IC_AR",
+      "IC_AP",
+      "IC_Offset"
+    ],
+    "currency": [
+      "USD",
+      "EUR",
+      "GBP",
+      "JPY",
+      "KWD"
+    ],
+    "view": [
+      "FCCS_Periodic"
+    ],
+    "movement": [
+      "FCCS_Mvmts_NetIncome"
+    ],
+    "data_source": [
+      "FCCS_Data Input"
+    ],
+    "consolidation": [
+      "FCCS_Entity Input"
+    ],
+    "intercompany": [
+      "FCCS_No Intercompany",
+      "US01",
+      "US02"
+    ],
+    "product": [
+      "No_Product"
+    ]
+  },
+  "sourceColumns": {},
+  "defaults": {},
+  "mappings": {},
+  "signs": {},
+  "entityCurrencies": {
+    "US01": "USD",
+    "US02": "USD"
+  },
+  "trialBalance": true,
+  "journalBalance": true,
+  "intercompany": {
+    "enabled": true,
+    "noPartner": "FCCS_No Intercompany",
+    "pairs": [
+      {
+        "account": "IC_AR",
+        "counterAccount": "IC_AP"
+      }
+    ]
+  },
+  "fx": {
+    "enabled": true,
+    "reportingCurrency": "USD",
+    "scale": 2,
+    "rounding": "HALF_EVEN",
+    "accountRateTypes": {
+      "Cash": "Average",
+      "Equity": "Average",
+      "IC_AR": "Average",
+      "IC_AP": "Average",
+      "IC_Offset": "Average"
+    }
+  },
+  "exclusions": {
+    "trialBalance": "",
+    "journals": "",
+    "intercompany": "",
+    "fx": ""
+  },
+  "rules": [],
+  "externalControls": [],
+  "export": {
+    "delimiter": ",",
+    "loadMode": "Replace",
+    "columns": [
+      {
+        "header": "scenario",
+        "field": "scenario"
+      },
+      {
+        "header": "year",
+        "field": "year"
+      },
+      {
+        "header": "period",
+        "field": "period"
+      },
+      {
+        "header": "entity",
+        "field": "entity"
+      },
+      {
+        "header": "account",
+        "field": "account"
+      },
+      {
+        "header": "currency",
+        "field": "currency"
+      },
+      {
+        "header": "view",
+        "field": "view"
+      },
+      {
+        "header": "movement",
+        "field": "movement"
+      },
+      {
+        "header": "data_source",
+        "field": "data_source"
+      },
+      {
+        "header": "consolidation",
+        "field": "consolidation"
+      },
+      {
+        "header": "intercompany",
+        "field": "intercompany"
+      },
+      {
+        "header": "product",
+        "field": "product"
+      },
+      {
+        "header": "amount",
+        "field": "amount"
+      }
+    ]
+  }
+}

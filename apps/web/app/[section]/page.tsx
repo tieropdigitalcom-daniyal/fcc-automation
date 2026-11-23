@@ -1,5 +1,6 @@
 import Workbench from "../workbench";
 const sections = [
+  "application", "files", "rules", "validation", "corrections", "releases", "verification", "audit", "guide",
   "connections",
   "sources",
   "runs",

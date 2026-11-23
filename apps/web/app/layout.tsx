@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./studio.css";
 
 export const metadata: Metadata = {
-  title: "FCCS | Validation & Audit",
-  description: "Traceable financial validation, evidence and close review",
+  title: "FCCS | File Validation Workbench",
+  description: "Prepare, validate, approve and verify FCCS files with exact decimal controls",
 };
 
 export default function RootLayout({

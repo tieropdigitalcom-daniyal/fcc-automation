@@ -1,94 +1,77 @@
-# FCCS Validation & Audit Agent
+# FCCS File Validation Workbench
 
-A working Next.js and FastAPI application for read-only financial validation, with exact decimal comparisons and original source evidence. The supplied workspace uses clearly labeled synthetic data. Oracle tenant access and enterprise SSO require operator configuration and live acceptance testing.
+Prepare, validate, independently approve, and release files for your own FCCS Data Exchange integration. Upload returned FCCS cells to verify the result. This application has **no Oracle connection** and does not request Oracle credentials.
 
-## Start with Docker Compose
+The current application is entirely inside `apps/web`: Next.js, TypeScript, an exact BigInt decimal engine, and PostgreSQL in production. **No Docker, Python, Redis or separate API server is needed.** The older Python implementation remains in the repository for reference and independent use; it is not the backend of this interface. Its historical documentation is in `LEGACY_BACKEND.md`.
 
-Install Docker with Compose, then run from this directory.
+## Run it yourself
 
-```sh
-docker compose up --build
-```
-
-Open http://localhost:3000 and select Alex Morgan, the synthetic analyst. The stack includes PostgreSQL 18, Redis 8, Celery worker and beat, an S3-compatible MinIO evidence store, FastAPI and Next.js. Initialization applies Alembic migrations and loads the synthetic baseline. Ports are published only on loopback. Local container credentials are demonstration values.
-
-The Compose file was parsed and reviewed in the build environment. Docker was unavailable, so full container startup remains unverified. PostgreSQL migrations and API transactions were separately tested against a real portable PostgreSQL 18.6 server.
-
-## Start directly on Windows
-
-Use Python 3.12 or later and Node.js 24. The tested Python runtime was 3.12.14.
+Install Node.js **24.x**, open a terminal in this repository, and run:
 
 ```powershell
-.\scripts\start-local.ps1
-```
-
-This installs pinned packages, builds the frontend, applies migrations, seeds data and starts hidden local processes. The default direct mode uses SQLite, a local content-addressed evidence store and inline job processing. It remains labeled in the dashboard. Reuse an installed environment with `-SkipInstall`. Stop the processes with `scripts/stop-local.ps1`.
-
-Open http://127.0.0.1:3000. Logs and local state are stored under `runtime/`, which is excluded from source archives and Git.
-
-For manual startup on any supported host, create a virtual environment, install `requirements.lock`, run `python -m scripts.initialize`, start `python -m uvicorn services.api.main:app --host 127.0.0.1 --port 8000`, then run `npm ci`, `npm run build` and `npm start` inside `apps/web`.
-
-## Demonstrate the complete workflow
-
-1. Sign in as the synthetic analyst. The seeded run has deliberate financial exceptions.
-2. Open Data & evidence and upload `fixtures/gl.zip` and `fixtures/fccs.zip`. Identical uploads reuse their batch identities.
-3. Open Validation runs, choose the GL and FCCS snapshots and `demo-policy-v1`, then run validation.
-4. Open Reconciliation, filter US100 and FAIL, and inspect account 400100. Source 100.01 and FCCS 100.00 produce exact variance 0.01. Account 400200 independently produces -0.01.
-5. Review an exception, assign an owner and record an investigation note. Move ASSIGNED to IN_REVIEW. A separate finance approver can record accepted risk or resolve it using passing evidence with the same full POV scope.
-6. Download the evidence bundle from Audit reports. It contains original CSV files, full JSON results and manifests, a CSV control register, PDF summary and SHA-256 checksums.
-7. Open History to compare the seeded passing comparison baseline with the deliberate failures.
-
-Every disposition preserves the original run result. Demo profile selection is a local demonstration feature. Production mode removes it and requires enterprise OIDC, HTTPS, PostgreSQL, durable workers and an object store with retention.
-
-## Financial contract
-
-Amounts must be plain decimal strings in base currency units. Exponents, grouped numbers, binary float inputs, non-finite values and unknown numeric locales are rejected. The implementation accepts up to 38 digits and 18 fractional digits and uses a 100-digit local Decimal context for calculation. Financial strings never pass through JavaScript Number.
-
-Variance means source minus FCCS. Same-basis leaf comparisons use zero tolerance with no rounding. Missing and restricted values are unavailable, even when the other side is zero. Currency minor units affect approved translation output only. Rate precision and the unrounded translation remain visible.
-
-The full POV includes all standard dimensions in `packages/reconciliation/contracts.py` and every enabled custom dimension. Multiple independent GL lines can aggregate to one mapped cell. Repeated GL IDs or duplicate FCCS cells block certification. The manifest carries expected POVs, original byte count, SHA-256, row counts, currency totals, extraction time, precision attestation, journal counts and policy ID.
-
-Journal controls compare independent journal inventories and amounts at each journal's full POV, as well as signed balance. Journal identities must be aligned by the approved source preparation. Balanced journals cannot hide a line reassignment. Trial balance and other optional controls require an approved applicability decision; omission is BLOCKED.
-
-The completeness gate runs before financial comparisons. A failure yields BLOCKED and prevents numeric PASS results for that scope. Manifest assertions describe the declared universe. Independent finance approval of extraction coverage is required for live assurance.
-
-## Validation and reports
-
-```sh
-python -m pytest -q --junitxml=reports/pytest.xml
-python -m bandit -r packages services
-python -m pip_audit -r requirements.lock --disable-pip --no-deps
-python -m scripts.export_sample
-```
-
-```sh
 cd apps/web
+npm ci
+npm run build
+npm start
+```
+
+Open `http://localhost:3000`. Choose **Load synthetic example**, then follow **How to use** in the application. Stop the server with Ctrl+C. Node's development mode is also available with `npm run dev`.
+
+On Windows you can instead double-click **Start File Workbench.cmd**. This installs dependencies, builds, and starts on loopback. Keep its terminal open. Existing `scripts/start-local.ps1` / `scripts/stop-local.ps1` provide a background start/stop pair using only Node.
+
+The Windows launchers keep npm's cache and temporary build files inside the ignored `runtime/` directory on the project's own drive. On this computer, the working repository is `E:\FCCS\Workspace\outputs\fccs-validation`; open that folder for future Git operations. To keep manual terminal commands on the same drive too, run `. .\scripts\use-project-cache.ps1` from the repository root before running npm. These settings do not change Windows-wide environment variables.
+
+An unset `FCCS_MODE` means **demo**. Use synthetic data only. Demo users can switch between preparer and approver; production disables this and requires separate configured accounts and PostgreSQL. Demo files can disappear on a hosting redeploy. Demo sessions expire after eight hours and an unconfigured session secret changes on server restart.
+
+## Guides and samples
+
+- **`HOSTINGER_GUIDE.md`**: exact GitHub deployment settings, production environment, accounts, database, troubleshooting and rollback.
+- **`FILE_WORKBENCH_GUIDE.md`**: required application information, every CSV layout, step-by-step sample run, mappings, rules, corrections, qualification and Oracle result verification.
+- **`samples/file-workbench/`**: synthetic source, deliberate error, coverage, rates, profile, accepted-layout example, and returned one-cent mismatch. A ZIP is included and is also downloadable from every application page.
+- **`IMPLEMENTATION_STATUS.md`**: implemented capabilities, limits and evidence from verification.
+
+## What is implemented
+
+Versioned profiles hold standard/custom dimensions, allowed members, source headers, defaults, explicit mappings, account signs, base currencies, FX requirements, reciprocal IC accounts, custom rules and output layout. Unknown members and missing evidence never become automatic PASS results.
+
+Validation checks stable record IDs, independent counts/signed/absolute totals, period/entity scope, exact trial balance, journal balance, reciprocal IC balances, rate coverage and configured custom controls. Supported custom rules are exact sum-zero, sum-equals and required-member checks. Each custom rule needs passing and failing example evidence before approval.
+
+Whitespace fixes and documented manual changes are proposals. A different approver must apply them. The original remains available and the result is a new evidence version. Revalidation is mandatory. Release requires an independently approved, qualified profile and all current mandatory checks passing. Output CSV aggregates only identical full-dimensional cells; individual record lineage stays in the report.
+
+The ZIP contains the load CSV, original evidence, profile, exact findings, applied/proposed corrections, audit snapshot and hash manifest. A separate return-file comparison detects missing/extra/duplicate cells and exact amount differences. Consolidated comparisons require independently approved expected results.
+
+## Assurance boundary
+
+**A PASS proves the configured checks passed for the saved evidence. It is not a guarantee that every possible Oracle calculation or load will succeed.** FCCS security, period locks, valid intersections, actual metadata, custom calculation rules, historical rates, ownership and integration settings must match the qualified configuration. FX multiplication previews and reciprocal IC checks do not reproduce Oracle translation, CTA, elimination or consolidation. Unsupported required controls block release.
+
+The application cannot infer completeness beyond your independently supplied coverage, or certify the correctness of an expectation you supplied. Obtain actual FCCS load and calculation results and return the complete cells for verification. The synthetic golden target is not evidence of acceptance by your Oracle tenant.
+
+## Repository structure
+
+```text
+apps/web/app/                 UI and authenticated Node API
+apps/web/lib/studio/          decimal engine, schemas, controls, workflow, storage, auth
+apps/web/tests/               financial and workflow regression tests
+apps/web/e2e-studio/          browser and HTTP security regressions
+apps/web/scripts/            migrations, password hashing, sample generation
+samples/file-workbench/      synthetic fixtures
+scripts/                    Windows launchers and optional PostgreSQL test harness
+packages/, services/        retained legacy Python implementation
+```
+
+## Verify a change
+
+```powershell
+cd apps/web
+npm ci
+npm test
 npm run typecheck
 npm run build
-npm run test:e2e
+npm audit --audit-level=moderate
 ```
 
-The browser suite expects running API and web services, seeded demo data and Microsoft Edge. Set `E2E_BROWSER=chromium` after `npx playwright install chromium` on Linux. Browser regressions perform real imports, exact-cent drilldown, review and report download. The historical baseline and subsequent reruns remain available after tests.
+Run the built app on port 3100 for browser tests, setting `FCCS_MODE=demo` and `FCCS_PUBLIC_ORIGIN=http://127.0.0.1:3100` in the server's environment before `npm start -- --hostname 127.0.0.1 --port 3100`. In another terminal run `npm run test:e2e`. Windows tests use Edge; on Linux install Playwright Chromium and set `E2E_BROWSER=chromium`. If you choose another port, set both the server's `FCCS_PUBLIC_ORIGIN` and the test terminal's `E2E_BASE_URL` to that same address. All browser tests use synthetic evidence and isolated demo workspaces.
 
-The queued-state browser regression simulates pending API responses, then resumes real completed results. It verifies UI polling; it does not certify a distributed Celery deployment.
+For a PostgreSQL-backed workflow test, set `FCCS_TEST_DATABASE_URL` to an isolated test database and run `npm test`. The optional Windows helper `python scripts/studio_postgres_check.py` provisions a temporary database if `embedded-postgres` and `psycopg` are installed. Python is only a test harness here, not an application dependency.
 
-The optional PostgreSQL regression runner uses `pip install embedded-postgres==18.6.3` followed by `python -m scripts.postgres_check`. It provisions an isolated local database, runs the API suite, and stops the server. This package is a test tool and is excluded from runtime dependencies.
-
-See `IMPLEMENTATION_STATUS.md` and `reports/verification.json` for executed results and verification limits.
-
-## Source layout
-
-- `apps/web` contains the responsive Next.js interface and browser tests.
-- `services/api` owns sessions, RBAC, persistence, audit, review, reports and workers.
-- `packages/reconciliation` contains deterministic rules and strict contracts.
-- `packages/source_connectors` parses bounded UTF-8 CSV/ZIP packages.
-- `packages/oracle_connector` implements documented REST and EPM Automate interfaces.
-- `migrations` contains the initial schema and append-only guards.
-- `fixtures` contains synthetic CSVs, manifests, ZIPs and the demonstration policy.
-- `infra`, `compose.yaml` and `scripts` provide deployment and operational entry points.
-
-## Live integration
-
-Copy `.env.example` to `.env` for local configuration or inject secrets through your approved runtime secret manager. Follow `ORACLE_CAPABILITIES.md`, `OPEN_QUESTIONS.md`, `SECURITY.md` and `RUNBOOK.md`. Customer tenant data, identity, member access, export formats, policies and sign-off have not been supplied. The default connector remains MOCK ONLY.
-
-The adapter supports documented application discovery, job status, approved data-export submission, file inventory, bounded downloads and journal inventory pagination. An accepted submission never counts as completion. A timed-out export submission is ambiguous and must be reconciled with Oracle before retry. Live extraction format normalization and tenant-specific journal/report capabilities remain external integration work.
+Production storage uses transactions, revision conflict detection, and append-only audit rows. All authorized accounts share one organization workspace. This release does not implement entity-level access segregation, SSO/MFA, scheduled jobs or an external immutable object store. Use separate deployments/databases for mutually restricted clients and do not represent this release as providing those controls.

@@ -1,30 +1,44 @@
 {
   "name": "fccs-validation-web",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "type": "module",
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
-    "start": "next start --hostname 127.0.0.1",
+    "start": "next start --hostname 0.0.0.0",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "db:migrate": "node --experimental-strip-types scripts/migrate.ts",
+    "user:hash": "node scripts/hash-password.mjs",
+    "samples": "node --experimental-strip-types scripts/samples.ts",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
+    "fflate": "0.8.3",
     "lucide-react": "1.72.0",
-    "next": "15.5.9",
+    "next": "15.5.29",
+    "pg": "8.23.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "1.65.0",
     "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "prettier": "3.10.0",
     "typescript": "^5.7.2"
   },
+  "overrides": {
+    "postcss": "8.5.33",
+    "sharp": "0.35.5"
+  },
+  "engines": { "node": ">=24 <25" },
   "optionalDependencies": {
-    "@next/swc-wasm-nodejs": "15.5.9"
+    "@next/swc-wasm-nodejs": "15.5.29"
   }
 }

@@ -1,2401 +1,2739 @@
 "use client";
-
-import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import {
   Activity,
   ArrowDownToLine,
-  ArrowRight,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  CircleHelp,
-  Clock3,
-  Database,
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
   FileCheck2,
-  FileClock,
-  FileText,
-  GitCompareArrows,
-  Layers3,
+  Files,
+  FolderArchive,
   LayoutDashboard,
-  Link2,
+  ListChecks,
   LoaderCircle,
-  LogOut,
-  Play,
-  Plus,
-  Search,
+  LockKeyhole,
+  Menu,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
   Upload,
-  Users,
+  WandSparkles,
   X,
 } from "lucide-react";
-import {
-  amount,
-  api,
-  date,
-  member,
-  type Batch,
-  type Case,
-  type Check as Control,
-  type Dashboard,
-  type Policy,
-  type Run,
-  type User,
-} from "./api-client";
-
+import type { Actor } from "../lib/studio/model";
+import type { Finding, Profile, Rule, Scope } from "../lib/studio/schema";
+import { profileSchema } from "../lib/studio/schema";
+import type { publicState } from "../lib/studio/service";
+type State = ReturnType<typeof publicState>;
+type Page =
+  | "overview"
+  | "application"
+  | "files"
+  | "rules"
+  | "validation"
+  | "corrections"
+  | "releases"
+  | "verification"
+  | "audit"
+  | "guide";
 const navigation = [
-  ["overview", "Overview", LayoutDashboard],
-  ["runs", "Validation runs", Play],
-  ["reconciliation", "Reconciliation", GitCompareArrows],
-  ["exceptions", "Exceptions", CircleHelp],
-  ["journals", "Journals", FileText],
-  ["intercompany", "Intercompany", Layers3],
-  ["currency", "Currency translation", SlidersHorizontal],
-  ["history", "History", FileClock],
-  ["sources", "Data & evidence", Database],
-  ["reports", "Audit reports", FileCheck2],
-  ["policies", "Mappings & policies", ShieldCheck],
-  ["connections", "Connections", Link2],
-  ["jobs", "Automation", Activity],
-  ["administration", "Administration", Settings2],
+  { id: "overview", title: "Close overview", icon: LayoutDashboard },
+  { id: "application", title: "Application setup", icon: Settings2 },
+  { id: "files", title: "Files & period", icon: Files },
+  { id: "rules", title: "Validation rules", icon: SlidersHorizontal },
+  { id: "validation", title: "Run validation", icon: ListChecks },
+  { id: "corrections", title: "Review corrections", icon: WandSparkles },
+  { id: "releases", title: "Release files", icon: FolderArchive },
+  { id: "verification", title: "Verify FCCS results", icon: ClipboardCheck },
+  { id: "audit", title: "Audit history", icon: Activity },
+  { id: "guide", title: "How to use", icon: BookOpen },
 ] as const;
-
-const descriptions: Record<string, string> = {
-  overview: "A clear view of your close, down to the smallest difference.",
-  runs: "Reconcile immutable source snapshots against an approved policy.",
-  reconciliation:
-    "Follow each balance from its original evidence to its exact result.",
-  exceptions: "Assign, investigate and document every financial exception.",
-  journals: "Inspect complete journal inventories and signed line balances.",
-  intercompany:
-    "Review reciprocal entities at the same currency and consolidation stage.",
-  currency:
-    "Inspect rate evidence, full precision and the approved rounding stage.",
-  sources: "Import controlled extracts and preserve their original evidence.",
-  reports:
-    "Download reproducible results, calculations and source fingerprints.",
-  policies:
-    "Versioned mappings and calculation policies with independent approval.",
-  connections: "Inspect the Oracle environment and verify authorized access.",
-  jobs: "Monitor durable validation requests, schedules and notification delivery.",
-  administration:
-    "Manage scoped identities and inspect the attributable audit trail.",
-  history:
-    "Compare captured validations and investigate changes in exact amounts.",
+const aliases: Record<string, Page> = {
+  sources: "files",
+  connections: "application",
+  administration: "application",
+  runs: "validation",
+  reconciliation: "verification",
+  journals: "validation",
+  intercompany: "validation",
+  currency: "files",
+  exceptions: "corrections",
+  history: "audit",
+  reports: "releases",
+  policies: "rules",
+  jobs: "overview",
 };
-
+const fileKinds = [
+  ["source", "Source GL / trial balance"],
+  ["coverage", "Independent source control totals"],
+  ["rates", "Period exchange rates"],
+  ["golden_source", "Qualification: approved source"],
+  ["golden_target", "Qualification: accepted target"],
+  ["returned", "FCCS returned input cells"],
+  ["expected_result", "Expected consolidated results"],
+  ["returned_result", "FCCS consolidated results"],
+];
+const descriptions: Record<Page, string> = {
+  overview:
+    "Prepare a complete period, resolve exceptions, and release evidence you can trace.",
+  application:
+    "Mirror the application and integration format you actually use in FCCS.",
+  files:
+    "Keep original evidence, choose a period, and upload the files that support it.",
+  rules:
+    "Define exact controls and prove that each custom rule catches an error.",
+  validation:
+    "Every result is calculated from your current files and saved configuration.",
+  corrections:
+    "Review the original value, proposed change, and reason before applying it.",
+  releases:
+    "Download a load file only after all required preparation controls pass.",
+  verification:
+    "Compare the actual FCCS output with approved expectations at every cell.",
+  audit:
+    "A chronological, attributable record of preparation, approval and release.",
+  guide: "A file-based workflow from source evidence to returned FCCS results.",
+};
+const time = (value: string) => new Date(value).toLocaleString();
+const short = (value: string) => value.slice(0, 12);
+async function readCsvFile(file?: File): Promise<string> {
+  if (!file) return "";
+  if (file.size > 2 * 1024 * 1024)
+    throw new Error("Each file must be at most 2 MB.");
+  try {
+    // Preserve a UTF-8 BOM and reject invalid bytes instead of replacing source evidence.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      await file.arrayBuffer(),
+    );
+  } catch {
+    throw new Error(
+      "CSV files must use valid UTF-8 encoding. Export the source as UTF-8 CSV.",
+    );
+  }
+}
 function Badge({ value }: { value: string }) {
   return (
-    <span className={`badge ${value.toLowerCase().replaceAll(" ", "-")}`}>
-      <span />
-      {value.replaceAll("_", " ")}
+    <span
+      className={
+        "s-badge " +
+        (["PASS", "Approved", "Ready"].includes(value)
+          ? "good"
+          : ["FAIL", "Error"].includes(value)
+            ? "bad"
+            : "neutral")
+      }
+    >
+      {value}
     </span>
   );
 }
-function Empty({ children }: { children: React.ReactNode }) {
+function Panel({
+  title,
+  sub,
+  children,
+  action,
+}: {
+  title: string;
+  sub?: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
   return (
-    <div className="empty">
-      <Layers3 size={28} />
+    <section className="s-panel">
+      <div className="s-panel-head">
+        <div>
+          <h2>{title}</h2>
+          {sub && <p>{sub}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="s-field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+function Empty({ children }: { children: ReactNode }) {
+  return (
+    <div className="s-empty">
+      <FileCheck2 size={28} />
       <p>{children}</p>
     </div>
   );
 }
-function CardTitle({
-  title,
-  subtitle,
-  action,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="card-title">
-      <div>
-        <h2>{title}</h2>
-        {subtitle && <p>{subtitle}</p>}
-      </div>
-      {action}
-    </div>
+function Findings({ items }: { items: Finding[] }) {
+  const [filter, setFilter] = useState("issues");
+  const visible = items.filter(
+    (f) =>
+      filter === "all" ||
+      (filter === "issues" ? f.status !== "PASS" : f.status === filter),
   );
-}
-
-export default function Workbench({ section }: { section: string }) {
-  const [mode, setMode] = useState("demo");
-  const [user, setUser] = useState<User | null>(null);
-  const [profiles, setProfiles] = useState<User[]>([]);
-  const [csrf, setCsrf] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [policies, setPolicies] = useState<Policy[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
-  const [selectedId, setSelectedId] = useState("");
-  const [selected, setSelected] = useState<Run | null>(null);
-  const [cases, setCases] = useState<Case[]>([]);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const [page, setPage] = useState(0);
-  const [detail, setDetail] = useState<Control | null>(null);
-  const [caseDetail, setCaseDetail] = useState<Case | null>(null);
-  const [caseHistory, setCaseHistory] = useState<
-    {
-      actor: string;
-      created: string;
-      payload: { comment?: string; to?: string };
-    }[]
-  >([]);
-  const [connection, setConnection] = useState<{
-    mode: string;
-    application: string;
-    environment: string;
-    origin: string;
-    capabilities: { name: string; state: string }[];
-  } | null>(null);
-  const [jobs, setJobs] = useState<{
-    mode: string;
-    alert_configured: boolean;
-    notifications: { run_id: string; state: string; attempts: number }[];
-  } | null>(null);
-  const [schedules, setSchedules] = useState<
-    {
-      id: string;
-      name: string;
-      enabled: boolean;
-      interval_minutes: number;
-      next_due: string;
-    }[]
-  >([]);
-  const [audit, setAudit] = useState<{
-    chain_valid: boolean;
-    events: {
-      sequence: number;
-      actor: string;
-      action: string;
-      created: string;
-      hash: string;
-    }[];
-  } | null>(null);
-  const [compare, setCompare] = useState<Run | null>(null);
-  const [autoRates, setAutoRates] = useState<any[]>([]);
-  const [autoRules, setAutoRules] = useState<{ account_mappings: any[]; consolidation_rules: any[] }>({
-    account_mappings: [],
-    consolidation_rules: [],
-  });
-  const [autoRunning, setAutoRunning] = useState(false);
-  const [autoResult, setAutoResult] = useState<any>(null);
-  const [newRate, setNewRate] = useState({ from: "USD", to: "EUR", rate: "0.880000004212", type: "Closing" });
-  const [newMap, setNewMap] = useState({ source: "", target: "", sign: 1, desc: "", cat: "Asset" });
-
-  useEffect(() => {
-    api<{ mode: string }>("/config")
-      .then((config) => {
-        setMode(config.mode);
-        if (config.mode === "demo")
-          api<User[]>("/demo/users")
-            .then(setProfiles)
-            .catch((e) => setError(e.message));
-      })
-      .catch((e) => setError(e.message));
-    api<{ user: User; csrf: string }>("/session")
-      .then((session) => {
-        setUser(session.user);
-        setCsrf(session.csrf);
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  }, []);
-
-  const refresh = useCallback(async () => {
-    if (!user) return;
-    const [summary, history, inputs, versions, people] = await Promise.all([
-      api<Dashboard>("/dashboard"),
-      api<Run[]>("/runs"),
-      api<Batch[]>("/batches"),
-      api<Policy[]>("/policies"),
-      api<User[]>("/users"),
-    ]);
-    setDashboard(summary);
-    setRuns(history);
-    setBatches(inputs);
-    setPolicies(versions);
-    setUsers(people);
-    setSelectedId((current) => current || history[0]?.id || "");
-    if (section === "connections") setConnection(await api("/connections"));
-    if (section === "jobs") {
-      setJobs(await api("/jobs"));
-      setSchedules(await api("/schedules"));
-      api<any[]>("/automation/rates").then(setAutoRates).catch(() => undefined);
-      api<any>("/automation/rules").then(setAutoRules).catch(() => undefined);
-      api<any>("/automation/last-result").then((res) => {
-        if (res && res.status !== "IDLE") setAutoResult(res);
-      }).catch(() => undefined);
-    }
-    if (
-      section === "administration" &&
-      ["auditor", "integration_admin", "finance_approver"].includes(user.role)
-    )
-      setAudit(await api("/audit"));
-  }, [user, section]);
-
-  useEffect(() => {
-    refresh().catch((e) => setError(e.message));
-  }, [refresh]);
-  useEffect(() => {
-    if (!selectedId || !user) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let wasQueued = false;
-    const load = async () => {
-      try {
-        const [run, issues] = await Promise.all([
-          api<Run>(`/runs/${selectedId}`),
-          api<Case[]>(`/exceptions?run_id=${selectedId}`),
-        ]);
-        if (active) {
-          setSelected(run);
-          setCases(issues);
-          if (run.state === "QUEUED") {
-            wasQueued = true;
-            timer = setTimeout(load, 2000);
-          } else if (wasQueued) {
-            await refresh();
-          }
-        }
-      } catch (e) {
-        if (active)
-          setError(
-            e instanceof Error ? e.message : "Could not refresh validation",
-          );
-      }
-    };
-    load();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [selectedId, user, notice, refresh]);
-  useEffect(() => {
-    setPage(0);
-  }, [query, status, selectedId]);
-
-  useEffect(() => {
-    if (!detail && !caseDetail) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    const controls = () =>
-      Array.from(
-        dialog?.querySelectorAll<HTMLElement>(
-          "button:not(:disabled), a[href], input, select, textarea",
-        ) || [],
-      );
-    controls()[0]?.focus();
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setDetail(null);
-        setCaseDetail(null);
-      }
-      if (event.key !== "Tab") return;
-      const items = controls();
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      }
-      if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-      previous?.focus();
-    };
-  }, [detail, caseDetail]);
-
-  async function action(work: () => Promise<void>, success: string) {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await work();
-      await refresh();
-      setNotice(success);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Operation failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const checks = useMemo(() => {
-    let list = selected?.result?.checks || [];
-    if (section === "journals")
-      list = list.filter((c) => /Journal/.test(c.rule));
-    if (section === "intercompany")
-      list = list.filter((c) => /Intercompany/.test(c.rule));
-    if (section === "currency") list = list.filter((c) => c.rule === "fx");
-    if (status !== "all") list = list.filter((c) => c.status === status);
-    if (query)
-      list = list.filter(
-        (c) =>
-          JSON.stringify(c.pov).toLowerCase().includes(query.toLowerCase()) ||
-          c.rule.toLowerCase().includes(query.toLowerCase()),
-      );
-    return list;
-  }, [selected, section, status, query]);
-  const latest = selected || dashboard?.latest;
-  const counts = latest?.counts || {};
-  const checked = Object.values(counts).reduce((sum, value) => sum + value, 0);
-  const title =
-    navigation.find((item) => item[0] === section)?.[1] || "Overview";
-  const canRun =
-    user &&
-    ["analyst", "reviewer", "finance_approver", "integration_admin"].includes(
-      user.role,
-    );
-
-  function runSelector() {
-    return (
-      <select
-        aria-label="Selected validation run"
-        value={selectedId}
-        onChange={(e) => setSelectedId(e.target.value)}
-      >
-        {runs.length === 0 && <option value="">No validations</option>}
-        {runs.map((run) => (
-          <option key={run.id} value={run.id}>
-            {run.id.slice(0, 8)} · {run.state} · {date(run.created)}
-          </option>
-        ))}
-      </select>
-    );
-  }
-
-  function controlsTable() {
-    return (
-      <section className="card">
-        <div className="table-toolbar">
-          <div className="search">
-            <Search size={17} />
-            <input
-              aria-label="Search controls"
-              placeholder="Search entity, account or control"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+  return (
+    <>
+      <div className="s-toolbar">
+        <label>
+          Show{" "}
           <select
-            aria-label="Control status"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            aria-label="Filter findings"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
           >
-            <option value="all">All statuses</option>
-            {["PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"].map((value) => (
-              <option key={value}>{value}</option>
-            ))}
+            <option value="issues">Errors & missing evidence</option>
+            <option value="all">All findings</option>
+            <option value="FAIL">Failed</option>
+            <option value="BLOCKED">Blocked</option>
+            <option value="PASS">Passed</option>
           </select>
-        </div>
-        <div className="table-wrap">
+        </label>
+        <span>{visible.length} displayed</span>
+      </div>
+      {!visible.length ? (
+        <Empty>No findings in this view.</Empty>
+      ) : (
+        <div className="s-table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Control / account</th>
-                <th>Entity</th>
-                <th>Currency</th>
-                <th className="numeric">Source / expected</th>
-                <th className="numeric">FCCS / actual</th>
-                <th className="numeric">Exact difference</th>
-                <th>Status</th>
-                <th />
+                <th>Control / location</th>
+                <th>Result</th>
+                <th>Finding</th>
+                <th>Expected</th>
+                <th>Actual / difference</th>
               </tr>
             </thead>
             <tbody>
-              {checks.slice(page * 12, page * 12 + 12).map((check, index) => (
-                <tr key={check.fingerprint + index}>
+              {visible.map((f, i) => (
+                <tr key={f.id + i}>
                   <td>
-                    <button
-                      className="text-button"
-                      onClick={() => setDetail(check)}
-                    >
-                      {member(check.pov, "account")}
-                    </button>
-                    <small>{check.rule}</small>
-                  </td>
-                  <td>{member(check.pov, "entity")}</td>
-                  <td>{member(check.pov, "currency")}</td>
-                  <td className="numeric">{amount(check.expected)}</td>
-                  <td className="numeric">{amount(check.actual)}</td>
-                  <td
-                    className={`numeric ${check.status === "FAIL" ? "negative" : ""}`}
-                  >
-                    {amount(check.variance)}
+                    <strong>{f.check}</strong>
+                    {f.file && (
+                      <small>
+                        {f.file} · line {f.line}
+                        {f.field ? " · " + f.field : ""}
+                      </small>
+                    )}
+                    {f.pov && (
+                      <details>
+                        <summary>Dimension scope</summary>
+                        <pre>{JSON.stringify(f.pov, null, 2)}</pre>
+                      </details>
+                    )}
                   </td>
                   <td>
-                    <Badge value={check.status} />
+                    <Badge value={f.status} />
                   </td>
-                  <td>
-                    <button
-                      className="icon-button"
-                      aria-label={`Inspect ${check.rule} ${member(check.pov, "account")}`}
-                      onClick={() => setDetail(check)}
-                    >
-                      <ChevronRight size={16} />
-                    </button>
+                  <td>{f.message}</td>
+                  <td className="s-money">{f.expected ?? "—"}</td>
+                  <td className="s-money">
+                    {f.actual ?? "—"}
+                    {f.difference !== undefined && (
+                      <small>Δ {f.difference}</small>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {checks.length === 0 && <Empty>No controls match this view.</Empty>}
-        <div className="pagination">
-          <span>{checks.length} controls · Exact decimal values</span>
-          <div>
-            <button
-              className="icon-button"
-              aria-label="Previous page"
-              disabled={page === 0}
-              onClick={() => setPage(page - 1)}
-            >
-              <ChevronLeft size={17} />
-            </button>
-            <span>
-              {page + 1} / {Math.max(1, Math.ceil(checks.length / 12))}
-            </span>
-            <button
-              className="icon-button"
-              aria-label="Next page"
-              disabled={(page + 1) * 12 >= checks.length}
-              onClick={() => setPage(page + 1)}
-            >
-              <ChevronRight size={17} />
-            </button>
-          </div>
-        </div>
-      </section>
+      )}
+    </>
+  );
+}
+export default function Workbench({ section }: { section: string }) {
+  const initial = navigation.some((n) => n.id === section)
+    ? (section as Page)
+    : aliases[section] || "overview";
+  const [page, setPage] = useState<Page>(initial),
+    [open, setOpen] = useState(false);
+  const [state, setState] = useState<State | null>(null),
+    stateRef = useRef<State | null>(null);
+  const [actor, setActor] = useState<Actor | null>(null),
+    [csrf, setCsrf] = useState(""),
+    [mode, setMode] = useState("demo"),
+    [storage, setStorage] = useState(""),
+    [auditValid, setAuditValid] = useState(true);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [auth, setAuth] = useState(false),
+    [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState<Profile | null>(null),
+    [jsonDraft, setJsonDraft] = useState(""),
+    [scope, setScope] = useState<Scope | null>(null);
+  const [kind, setKind] = useState("source"),
+    [ref, setRef] = useState(""),
+    [expectedRef, setExpectedRef] = useState(""),
+    [releaseId, setReleaseId] = useState("");
+  const [dimensionName, setDimensionName] = useState(""),
+    [dimensionMembers, setDimensionMembers] = useState("");
+  const [mapping, setMapping] = useState({
+    dimension: "account",
+    from: "",
+    to: "",
+  });
+  const [rule, setRule] = useState<Rule>({
+    id: "",
+    name: "",
+    type: "sum_zero",
+    filter: {},
+    groupBy: ["entity", "currency", "scenario", "year", "period"],
+    expected: "0",
+    memberDimension: "account",
+    member: "",
+  });
+  const [ruleFilter, setRuleFilter] = useState("{}"),
+    [testRule, setTestRule] = useState(""),
+    [passCsv, setPassCsv] = useState(""),
+    [failCsv, setFailCsv] = useState("");
+  const [manual, setManual] = useState({
+    fileId: "",
+    line: "2",
+    field: "amount",
+    after: "",
+    reason: "",
+  });
+  const [loginId, setLoginId] = useState(""),
+    [password, setPassword] = useState("");
+  const canPrepare = actor && ["preparer", "admin"].includes(actor.role),
+    canApprove = actor && ["approver", "admin"].includes(actor.role);
+  function putState(next: State) {
+    stateRef.current = next;
+    setState(next);
+  }
+  async function refresh() {
+    const response = await fetch("/api/studio/state", { cache: "no-store" }),
+      data = await response.json();
+    if (response.status === 401) {
+      setAuth(true);
+      setMode("production");
+      setLoading(false);
+      return;
+    }
+    if (!response.ok)
+      throw new Error(data.detail || "Unable to load workspace.");
+    putState(data.state);
+    setActor(data.actor);
+    setCsrf(data.csrf);
+    setMode(data.mode);
+    setStorage(data.storage);
+    setAuditValid(data.auditValid);
+    setAuth(false);
+    setLoading(false);
+  }
+  useEffect(() => {
+    refresh().catch((e) => {
+      setError(e.message);
+      setLoading(false);
+    });
+  }, []);
+  const config = state?.configs.find((c) => c.id === state.activeConfigId),
+    run = state?.runs.at(-1);
+  useEffect(() => {
+    if (config) {
+      setDraft(structuredClone(config.profile));
+      setJsonDraft(JSON.stringify(config.profile, null, 2));
+    } else if (state)
+      fetch("/api/studio/profile-template")
+        .then((r) => r.json())
+        .then((p) => {
+          setDraft(p);
+          setJsonDraft(JSON.stringify(p, null, 2));
+        })
+        .catch(() => setError("Unable to load the configuration template."));
+  }, [state?.activeConfigId, Boolean(state)]);
+  useEffect(() => {
+    if (state) setScope(structuredClone(state.scope));
+  }, [
+    state?.scope.scenario,
+    state?.scope.year,
+    state?.scope.period,
+    state?.scope.entities.join("|"),
+  ]);
+  useEffect(() => {
+    if (!releaseId && state?.releases.length)
+      setReleaseId(state.releases.at(-1)!.id);
+  }, [state?.releases.length, releaseId]);
+  async function request(endpoint: string, payload: Record<string, unknown>) {
+    const response = await fetch("/api/studio/" + endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-FCCS-CSRF": csrf },
+        body: JSON.stringify(payload),
+      }),
+      data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Request failed.");
+    return data;
+  }
+  async function perform(
+    action: string,
+    payload: Record<string, unknown> = {},
+    message = "Saved successfully.",
+  ) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await request("action", {
+        ...payload,
+        action,
+        revision: stateRef.current?.revision,
+      });
+      putState(data.state);
+      setAuditValid(data.auditValid);
+      setNotice(message);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function sessionAction(
+    endpoint: string,
+    payload: Record<string, unknown>,
+  ) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await request(endpoint, payload);
+      setPassword("");
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function go(next: Page) {
+    setPage(next);
+    setOpen(false);
+    setNotice("");
+    window.history.replaceState(
+      null,
+      "",
+      next === "overview" ? "/" : "/" + next,
     );
   }
-
-  function runForm(schedule = false) {
-    return (
-      <form
-        className="form-grid"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          const body = {
-            gl_id: form.get("gl_id"),
-            fccs_id: form.get("fccs_id"),
-            policy_id: form.get("policy_id"),
-            ...(schedule
-              ? {
-                  name: form.get("name"),
-                  interval_minutes: Number(form.get("interval")),
-                }
-              : {}),
-          };
-          action(
-            async () => {
-              const run = await api<Run>(
-                schedule ? "/schedules" : "/runs",
-                { method: "POST", body: JSON.stringify(body) },
-                csrf,
-              );
-              if (!schedule) setSelectedId(run.id);
-            },
-            schedule
-              ? "Validation schedule saved"
-              : "Validation requested. Track its status below.",
-          );
-        }}
-      >
-        <label>
-          Independent GL / TB
-          <select name="gl_id" required>
-            {batches
-              .filter((b) => b.side === "GL")
-              .map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} · {b.id.slice(0, 6)}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          FCCS snapshot
-          <select name="fccs_id" required>
-            {batches
-              .filter((b) => b.side === "FCCS")
-              .map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} · {b.id.slice(0, 6)}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Mapping and calculation policy
-          <select name="policy_id" required>
-            {policies.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.id} · {p.approved_by ? "Approved" : "Pending approval"}
-              </option>
-            ))}
-          </select>
-        </label>
-        {schedule && (
-          <>
-            <label>
-              Schedule name
-              <input
-                name="name"
-                required
-                placeholder="November evidence recheck"
-              />
-            </label>
-            <label>
-              Interval in minutes
-              <input
-                name="interval"
-                type="number"
-                min="5"
-                defaultValue="60"
-                required
-              />
-            </label>
-          </>
-        )}
-        <div className="form-action">
-          <button
-            className="primary"
-            disabled={busy || !canRun || !batches.length}
-          >
-            {busy ? (
-              <LoaderCircle size={16} className="spin" />
-            ) : (
-              <Play size={16} />
-            )}
-            {schedule ? "Create schedule" : "Run validation"}
-          </button>
-        </div>
-      </form>
-    );
+  function edit(update: Partial<Profile>) {
+    if (draft) setDraft({ ...draft, ...update });
   }
-
-  if (
-    loading ||
-    (user &&
-      !error &&
-      (!dashboard || (selectedId && selected?.id !== selectedId)))
-  )
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    try {
+      for (const file of files) {
+        if (
+          !(await perform(
+            "upload",
+            { kind, name: file.name, content: await readCsvFile(file) },
+            "Original file saved. Run validation to check it.",
+          ))
+        )
+          break;
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  const button = (
+    label: string,
+    action: () => void,
+    disabled = false,
+    secondary = false,
+  ) => (
+    <button
+      className={secondary ? "s-button secondary" : "s-button"}
+      onClick={action}
+      disabled={busy || disabled}
+    >
+      {label}
+    </button>
+  );
+  function configForm() {
+    if (!draft) return <Empty>Loading configuration…</Empty>;
     return (
-      <main className="loading">
-        <LoaderCircle className="spin" />
-        Loading secure workspace
-      </main>
-    );
-  if (!user)
-    return (
-      <main className="login-page">
-        <div className="login-brand">
-          <div className="brand-icon">
-            <Layers3 size={25} />
-          </div>
-          <span>
-            FCCS<span className="muted"> / Assurance</span>
-          </span>
-        </div>
-        <div className="login-card">
-          <span className="eyebrow">FINANCIAL VALIDATION</span>
-          <h1>
-            Confidence in
-            <br />
-            every close.
-          </h1>
-          <p>
-            Trace every balance. Investigate every difference. Keep the evidence
-            together.
-          </p>
-          {error && (
-            <div role="alert" className="alert error">
-              {error}
-            </div>
-          )}
-          {mode === "demo" ? (
-            <>
-              <div className="demo-note">
-                <span className="dot" /> DEMO DATA · Synthetic local workspace
-              </div>
-              <label>
-                Choose a demonstration profile
-                <select id="demo-profile" defaultValue="demo-analyst">
-                  {profiles.map((profile) => (
-                    <option key={profile.id} value={profile.id}>
-                      {profile.name} · {profile.role.replaceAll("_", " ")}
-                    </option>
-                  ))}
-                </select>
-              </label>
+      <>
+        <Panel
+          title="Application profile"
+          sub="Save creates a new version. Approval and qualification belong to that exact version."
+          action={
+            <div className="s-actions">
+              {config && (
+                <Badge
+                  value={
+                    config.approvedBy ? "Approved" : "Draft v" + config.version
+                  }
+                />
+              )}
               <button
-                className="primary full"
-                disabled={busy || !profiles.length}
+                className="s-button"
+                disabled={busy || !canPrepare}
                 onClick={() =>
-                  action(async () => {
-                    const id = (
-                      document.getElementById(
-                        "demo-profile",
-                      ) as HTMLSelectElement
-                    ).value;
-                    const session = await api<{ user: User; csrf: string }>(
-                      "/auth/demo",
-                      { method: "POST", body: JSON.stringify({ user_id: id }) },
-                    );
-                    setUser(session.user);
-                    setCsrf(session.csrf);
-                  }, "Signed in to the synthetic workspace")
+                  perform(
+                    "save_config",
+                    { profile: draft },
+                    "New configuration version saved. Qualify and approve it before release.",
+                  )
                 }
               >
-                Open workspace <ArrowRight size={17} />
+                Save new version
               </button>
-            </>
-          ) : (
-            <a className="primary full" href="/api/auth/login">
-              Continue with enterprise SSO <ArrowRight size={17} />
-            </a>
-          )}
-          <p className="login-foot">
-            <ShieldCheck size={15} /> Read-only financial controls with
-            attributable evidence
-          </p>
-        </div>
-        <div className="login-art" aria-hidden="true">
-          <div />
-          <div />
-          <div />
-          <span>
-            Precision.
-            <br />
-            With perspective.
-          </span>
-        </div>
-      </main>
-    );
-
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <Link className="brand" href="/">
-          <div className="brand-icon">
-            <Layers3 size={22} />
-          </div>
-          <div>
-            FCCS<span>Validation & Audit</span>
-          </div>
-        </Link>
-        <div className="workspace">
-          <span className="workspace-avatar">F</span>
-          <div>
-            Finance workspace<small>Consolidation controls</small>
-          </div>
-        </div>
-        <div className="nav-label">WORKSPACE</div>
-        <nav>
-          {navigation.map(([id, label, Icon], index) => (
-            <Link
-              aria-label={label}
-              title={label}
-              className={`nav-item ${section === id ? "active" : ""} ${index === 8 ? "nav-divider" : ""}`}
-              key={id}
-              href={id === "overview" ? "/" : `/${id}`}
-            >
-              <Icon size={17} />
-              <span>{label}</span>
-              {id === "exceptions" && !!cases.length && <b>{cases.length}</b>}
-            </Link>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="environment">
-            <span className="dot" />
-            {mode === "demo"
-              ? "Synthetic environment"
-              : "Controlled environment"}
-            <small>Read-only validation</small>
-          </div>
-          <button
-            className="user-menu"
-            onClick={() =>
-              action(async () => {
-                await api("/auth/logout", { method: "POST" }, csrf);
-                setUser(null);
-              }, "Signed out")
-            }
-          >
-            <span className="avatar">
-              {user.name
-                .split(" ")
-                .map((part) => part[0])
-                .slice(0, 2)
-                .join("")}
-            </span>
-            <span>
-              {user.name}
-              <small>{user.role.replaceAll("_", " ")}</small>
-            </span>
-            <LogOut size={16} />
-          </button>
-        </div>
-      </aside>
-      <div className="main-column">
-        <header className="topbar">
-          <div>
-            <span className="muted">Workspace</span>
-            <ChevronRight size={14} />
-            <span>{title}</span>
-          </div>
-          <div>
-            {mode === "demo" && <span className="demo-pill">DEMO DATA</span>}
-            <span className="read-only">
-              <ShieldCheck size={14} />
-              Read-only
-            </span>
-            <span className="avatar small-avatar">{user.name[0]}</span>
-          </div>
-        </header>
-        <main className="main">
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow">FCCS ASSURANCE</div>
-              <h1>{section === "overview" ? "Close overview" : title}</h1>
-              <p>{descriptions[section]}</p>
             </div>
-            <div className="heading-actions">
-              {section !== "runs" && canRun && (
-                <Link className="primary" href="/runs">
-                  <Play size={15} />
-                  Run validation
-                </Link>
+          }
+        >
+          <div className="s-form-grid">
+            <Field label="Profile name">
+              <input
+                value={draft.name}
+                onChange={(e) => edit({ name: e.target.value })}
+              />
+            </Field>
+            <Field label="FCCS application">
+              <input
+                value={draft.application}
+                onChange={(e) => edit({ application: e.target.value })}
+              />
+            </Field>
+            <Field label="Cube">
+              <input
+                value={draft.cube}
+                onChange={(e) => edit({ cube: e.target.value })}
+              />
+            </Field>
+          </div>
+          <div className="s-callout">
+            Member names must match FCCS exactly. Import your metadata into this
+            profile; conditional dimensions and custom dimensions must match
+            your application. The provided names are synthetic examples.
+          </div>
+          <div className="s-dimensions">
+            {Object.entries(draft.dimensions).map(([d, members]) => (
+              <Field label={d + " · " + members.length + " members"} key={d}>
+                <textarea
+                  rows={3}
+                  value={members.join("\n")}
+                  onChange={(e) =>
+                    edit({
+                      dimensions: {
+                        ...draft.dimensions,
+                        [d]: e.target.value.split("\n"),
+                      },
+                    })
+                  }
+                />
+              </Field>
+            ))}
+          </div>
+          <div className="s-form-grid">
+            <Field label="New custom dimension key">
+              <input
+                placeholder="department"
+                value={dimensionName}
+                onChange={(e) => setDimensionName(e.target.value)}
+              />
+            </Field>
+            <Field label="Members, one per line">
+              <textarea
+                rows={2}
+                value={dimensionMembers}
+                onChange={(e) => setDimensionMembers(e.target.value)}
+              />
+            </Field>
+            <div className="s-field">
+              <span>Add to dimensions and export</span>
+              {button(
+                "Add custom dimension",
+                () => {
+                  if (
+                    !/^[a-z][a-z0-9_]*$/.test(dimensionName) ||
+                    draft.dimensions[dimensionName]
+                  ) {
+                    setError("Use a new lowercase dimension key.");
+                    return;
+                  }
+                  edit({
+                    dimensions: {
+                      ...draft.dimensions,
+                      [dimensionName]: dimensionMembers
+                        .split("\n")
+                        .map((x) => x.trim())
+                        .filter(Boolean),
+                    },
+                    export: {
+                      ...draft.export,
+                      columns: [
+                        ...draft.export.columns,
+                        { field: dimensionName, header: dimensionName },
+                      ],
+                    },
+                  });
+                  setDimensionName("");
+                  setDimensionMembers("");
+                },
+                false,
+                true,
               )}
             </div>
           </div>
+          <h3>Entity base currencies</h3>
+          <div className="s-form-grid">
+            {draft.dimensions.entity?.map((e) => (
+              <Field key={e} label={e}>
+                <select
+                  value={draft.entityCurrencies[e] || ""}
+                  onChange={(v) =>
+                    edit({
+                      entityCurrencies: {
+                        ...draft.entityCurrencies,
+                        [e]: v.target.value,
+                      },
+                    })
+                  }
+                >
+                  <option value="">Choose currency</option>
+                  {draft.dimensions.currency?.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </Field>
+            ))}
+          </div>
+        </Panel>
+        <Panel
+          title="Source mappings & defaults"
+          sub="Approved mappings are applied consistently. Unknown source members fail validation."
+        >
+          <div className="s-form-grid">
+            <Field label="Dimension">
+              <select
+                value={mapping.dimension}
+                onChange={(e) =>
+                  setMapping({ ...mapping, dimension: e.target.value, to: "" })
+                }
+              >
+                {Object.keys(draft.dimensions).map((d) => (
+                  <option key={d}>{d}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Source member">
+              <input
+                value={mapping.from}
+                onChange={(e) =>
+                  setMapping({ ...mapping, from: e.target.value })
+                }
+              />
+            </Field>
+            <Field label="FCCS member">
+              <select
+                value={mapping.to}
+                onChange={(e) => setMapping({ ...mapping, to: e.target.value })}
+              >
+                <option value="">Choose member</option>
+                {draft.dimensions[mapping.dimension]?.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          {button(
+            "Add mapping to draft",
+            () => {
+              edit({
+                mappings: {
+                  ...draft.mappings,
+                  [mapping.dimension]: {
+                    ...draft.mappings[mapping.dimension],
+                    [mapping.from]: mapping.to,
+                  },
+                },
+              });
+              setMapping({ ...mapping, from: "", to: "" });
+            },
+            !mapping.from || !mapping.to,
+            true,
+          )}
+          {Object.entries(draft.mappings).map(([d, mappings]) =>
+            Object.entries(mappings).map(([from, to]) => (
+              <div className="s-row" key={d + from}>
+                <span>
+                  <strong>{d}</strong> · {from} → {to}
+                </span>
+                <button
+                  className="s-link"
+                  onClick={() => {
+                    const next = structuredClone(draft.mappings);
+                    delete next[d][from];
+                    edit({ mappings: next });
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            )),
+          )}
+          <details>
+            <summary>Column names, defaults and sign conventions</summary>
+            <div className="s-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Canonical field</th>
+                    <th>Source CSV column</th>
+                    <th>Default if column is absent</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ...Object.keys(draft.dimensions),
+                    "amount",
+                    "source_id",
+                    "record_id",
+                    "journal_id",
+                  ].map((d) => (
+                    <tr key={d}>
+                      <td>{d}</td>
+                      <td>
+                        <input
+                          aria-label={"Source column " + d}
+                          value={draft.sourceColumns[d] || ""}
+                          placeholder={d}
+                          onChange={(e) => {
+                            const next = { ...draft.sourceColumns };
+                            if (e.target.value) next[d] = e.target.value;
+                            else delete next[d];
+                            edit({ sourceColumns: next });
+                          }}
+                        />
+                      </td>
+                      <td>
+                        {draft.dimensions[d] ? (
+                          <select
+                            aria-label={"Default " + d}
+                            value={draft.defaults[d] || ""}
+                            onChange={(e) => {
+                              const next = { ...draft.defaults };
+                              if (e.target.value) next[d] = e.target.value;
+                              else delete next[d];
+                              edit({ defaults: next });
+                            }}
+                          >
+                            <option value="">Require source value</option>
+                            {draft.dimensions[d].map((m) => (
+                              <option key={m}>{m}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          "Required in source (journal ID when enabled)"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="s-form-grid">
+              {draft.dimensions.account.map((a) => (
+                <Field key={a} label={"Sign for " + a}>
+                  <select
+                    value={draft.signs[a] || "1"}
+                    onChange={(e) =>
+                      edit({
+                        signs: {
+                          ...draft.signs,
+                          [a]: e.target.value as "1" | "-1",
+                        },
+                      })
+                    }
+                  >
+                    <option value="1">Keep sign</option>
+                    <option value="-1">Reverse sign</option>
+                  </select>
+                </Field>
+              ))}
+            </div>
+          </details>
+        </Panel>
+        <Panel
+          title="Data Exchange output"
+          sub="Use the headers and delimiter from a file accepted by your integration. This is a configurable CSV, not a universal FCCS format."
+        >
+          <div className="s-form-grid">
+            <Field label="Load behavior">
+              <select
+                value={draft.export.loadMode}
+                onChange={(e) =>
+                  edit({
+                    export: {
+                      ...draft.export,
+                      loadMode: e.target.value as "Merge" | "Replace",
+                    },
+                  })
+                }
+              >
+                <option>Replace</option>
+                <option>Merge</option>
+              </select>
+            </Field>
+            <Field label="Delimiter">
+              <select
+                value={draft.export.delimiter}
+                onChange={(e) =>
+                  edit({
+                    export: {
+                      ...draft.export,
+                      delimiter: e.target.value as "," | ";" | "\t",
+                    },
+                  })
+                }
+              >
+                <option value=",">Comma</option>
+                <option value=";">Semicolon</option>
+                <option value={"\t"}>Tab</option>
+              </select>
+            </Field>
+          </div>
+          <div className="s-form-grid">
+            {draft.export.columns.map((c, i) => (
+              <Field key={c.field} label={c.field}>
+                <input
+                  value={c.header}
+                  onChange={(e) =>
+                    edit({
+                      export: {
+                        ...draft.export,
+                        columns: draft.export.columns.map((v, j) =>
+                          j === i ? { ...v, header: e.target.value } : v,
+                        ),
+                      },
+                    })
+                  }
+                />
+              </Field>
+            ))}
+          </div>
+          <p className="s-muted">
+            Load behavior is recorded in the manifest. You must select the same
+            behavior in Data Exchange. Configure column order and advanced
+            fields in the JSON editor below.
+          </p>
+        </Panel>
+        <Panel
+          title="Qualify & approve this version"
+          sub="Upload golden source and accepted target files in Files & period. Qualification compares every cell and proves a 0.01 change is detected."
+        >
+          <Field label="Accepted Oracle job / integration / approval reference">
+            <textarea
+              rows={2}
+              value={ref}
+              onChange={(e) => setRef(e.target.value)}
+              placeholder="Use an actual successful Oracle load job and integration reference. For demo: Synthetic sample qualification only."
+            />
+          </Field>
+          <div className="s-actions">
+            {button(
+              "Qualify output format",
+              () =>
+                perform(
+                  "qualify",
+                  { reference: ref },
+                  "Golden file comparison and negative cent test passed.",
+                ),
+              !canPrepare || !config || Boolean(config.approvedBy),
+            )}
+            {button(
+              "Approve configuration",
+              () =>
+                perform(
+                  "approve_config",
+                  {},
+                  "Configuration approved by a separate reviewer.",
+                ),
+              !canApprove || !config || Boolean(config.approvedBy),
+              true,
+            )}
+          </div>
+          {config?.qualification && (
+            <div className="s-callout success">
+              Qualified {time(config.qualification.at)} by{" "}
+              {config.qualification.by}. Reference:{" "}
+              {config.qualification.reference}.{" "}
+              {config.approvedBy
+                ? "Approved by " + config.approvedBy
+                : "Awaiting independent approval."}
+            </div>
+          )}
+        </Panel>
+        <Panel title="Import / export configuration">
+          <div className="s-actions">
+            <label className="s-button secondary">
+              Import profile JSON
+              <input
+                hidden
+                type="file"
+                accept=".json"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    try {
+                      if (f.size > 2 * 1024 * 1024)
+                        throw new Error("Profile exceeds 2 MB");
+                      const p = profileSchema.parse(JSON.parse(await f.text()));
+                      setDraft(p);
+                      setJsonDraft(JSON.stringify(p, null, 2));
+                      setNotice(
+                        "Profile loaded into the draft. Save a version to validate it.",
+                      );
+                    } catch {
+                      setError("Invalid profile JSON.");
+                    }
+                  }
+                }}
+              />
+            </label>
+            {button(
+              "Download profile JSON",
+              () => {
+                const url = URL.createObjectURL(
+                  new Blob([JSON.stringify(draft, null, 2)], {
+                    type: "application/json",
+                  }),
+                );
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "fccs-profile.json";
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              },
+              false,
+              true,
+            )}
+            {button(
+              "Update JSON from form",
+              () => setJsonDraft(JSON.stringify(draft, null, 2)),
+              false,
+              true,
+            )}
+          </div>
+          <details>
+            <summary>Advanced profile JSON</summary>
+            <textarea
+              className="s-code"
+              rows={18}
+              value={jsonDraft}
+              onChange={(e) => setJsonDraft(e.target.value)}
+              aria-label="Profile JSON"
+            />
+            {button(
+              "Apply JSON to draft",
+              () => {
+                try {
+                  const p = profileSchema.parse(JSON.parse(jsonDraft));
+                  setDraft(p);
+                  setNotice(
+                    "Draft updated. Save a new version to validate all settings.",
+                  );
+                } catch {
+                  setError(
+                    "Invalid profile structure. Use the full profile template.",
+                  );
+                }
+              },
+              false,
+              true,
+            )}
+          </details>
+        </Panel>
+      </>
+    );
+  }
+  if (loading)
+    return (
+      <main className="s-loading">
+        <LoaderCircle className="s-spin" />
+        <h1>Opening your close workspace</h1>
+        <p>Loading saved files and configuration.</p>
+      </main>
+    );
+  if (auth)
+    return (
+      <main className="s-login">
+        <div className="s-brand-mark">
+          <ShieldCheck size={28} />
+        </div>
+        <h1>FCCS file workbench</h1>
+        <p>Sign in to your organisation’s preparation and review workspace.</p>
+        {error && (
+          <div role="alert" className="s-alert error">
+            {error}
+          </div>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sessionAction("login", { id: loginId, password });
+          }}
+        >
+          <Field label="User ID">
+            <input
+              autoComplete="username"
+              value={loginId}
+              onChange={(e) => setLoginId(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Password">
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </Field>
+          <button className="s-button" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+        <p className="s-muted">
+          Accounts are configured by your administrator. No Oracle credentials
+          are needed.
+        </p>
+      </main>
+    );
+  return (
+    <div className="s-app">
+      <aside className={"s-sidebar " + (open ? "is-open" : "")}>
+        <div className="s-brand">
+          <div className="s-brand-mark">
+            <ShieldCheck size={24} />
+          </div>
+          <div>
+            FCCS<span>FILE WORKBENCH</span>
+          </div>
+          <button
+            className="s-mobile"
+            aria-label="Close navigation"
+            onClick={() => setOpen(false)}
+          >
+            <X />
+          </button>
+        </div>
+        <div className="s-nav-label">PERIOD CLOSE</div>
+        <nav>
+          {navigation.map((item) => (
+            <button
+              key={item.id}
+              className={page === item.id ? "active" : ""}
+              onClick={() => go(item.id)}
+            >
+              <item.icon size={19} />
+              {item.title}
+              {item.id === "corrections" &&
+              state?.proposals.filter((p) => !p.approvedBy).length ? (
+                <em>{state.proposals.filter((p) => !p.approvedBy).length}</em>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+        <div className="s-sidebar-bottom">
+          <LockKeyhole size={19} />
+          <div>
+            Files in. Evidence out.<span>No Oracle connection</span>
+          </div>
+        </div>
+      </aside>
+      <div className="s-main">
+        <header className="s-topbar">
+          <div className="s-breadcrumb">
+            <button
+              className="s-mobile"
+              aria-label="Open navigation"
+              onClick={() => setOpen(true)}
+            >
+              <Menu />
+            </button>
+            <span>Workspace</span>
+            <span>/</span>
+            <strong>{config?.profile.name || "New application"}</strong>
+          </div>
+          <div className="s-user">
+            <span className="s-avatar">{actor?.name?.[0] || "U"}</span>
+            {mode === "demo" ? (
+              <select
+                aria-label="Demo identity"
+                value={actor?.id || ""}
+                disabled={busy}
+                onChange={(e) =>
+                  sessionAction("demo-role", { actorId: e.target.value })
+                }
+              >
+                <option value="demo-preparer">Demo preparer</option>
+                <option value="demo-approver">Demo approver</option>
+              </select>
+            ) : (
+              <>
+                <span>
+                  {actor?.name}
+                  <small>{actor?.role}</small>
+                </span>
+                <button
+                  className="s-link"
+                  onClick={() => sessionAction("logout", {})}
+                >
+                  Sign out
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+        {mode === "demo" && (
+          <div className="s-demo">
+            <strong>Demonstration workspace</strong>
+            <span>
+              Use synthetic files only. Local demo storage can be lost on
+              redeploy; production requires configured accounts and PostgreSQL.
+            </span>
+          </div>
+        )}
+        <main className="s-content">
+          <div className="s-page-head">
+            <div>
+              <div className="s-eyebrow">FILE-BASED FINANCIAL CONTROL</div>
+              <h1>{navigation.find((n) => n.id === page)?.title}</h1>
+              <p>{descriptions[page]}</p>
+            </div>
+            <div className="s-actions">
+              <button
+                className="s-icon-button"
+                aria-label="Refresh workspace"
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  refresh().catch((e) => setError(e.message));
+                }}
+              >
+                <RefreshCw size={18} />
+              </button>
+              <a className="s-button secondary" href="/api/studio/templates">
+                <ArrowDownToLine size={17} />
+                Sample files
+              </a>
+            </div>
+          </div>
           {error && (
-            <div className="alert error" role="alert">
-              {error}
+            <div className="s-alert error" role="alert">
+              <strong>Action needs attention</strong>
+              <span>{error}</span>
               <button aria-label="Dismiss error" onClick={() => setError("")}>
-                <X size={16} />
+                <X size={18} />
               </button>
             </div>
           )}
           {notice && (
-            <div className="alert success" role="status">
-              <Check size={16} />
-              {notice}
-              <button
-                aria-label="Dismiss message"
-                onClick={() => setNotice("")}
-              >
-                <X size={16} />
-              </button>
+            <div className="s-alert success" role="status">
+              <CheckCircle2 size={19} />
+              <span>{notice}</span>
             </div>
           )}
-          {[
-            "overview",
-            "reconciliation",
-            "journals",
-            "intercompany",
-            "currency",
-            "exceptions",
-            "reports",
-            "history",
-          ].includes(section) && (
-            <div className="scope-bar">
-              <div>
-                <span className="scope-label">VALIDATION</span>
-                {runSelector()}
-              </div>
-              <span>
-                <Clock3 size={15} />
-                {latest?.completed
-                  ? `Completed ${date(latest.completed)}`
-                  : latest?.state === "QUEUED"
-                    ? "Queued for validation"
-                    : "Choose a completed run"}
-              </span>
+          {busy && (
+            <div className="s-progress" role="status">
+              <LoaderCircle size={16} className="s-spin" />
+              Saving and checking evidence…
             </div>
           )}
-
-          {section === "overview" && (
+          {!state ? (
+            <Panel title="Workspace unavailable">
+              <p>Check the server configuration, then refresh. {error}</p>
+            </Panel>
+          ) : (
             <>
-              <section
-                className={`outcome ${latest?.state === "PASS" ? "clean" : ""}`}
-              >
-                <div className="outcome-icon">
-                  <ShieldCheck size={25} />
-                </div>
-                <div>
-                  <h2>
-                    {latest
-                      ? latest.state === "QUEUED"
-                        ? "Validation queued"
-                        : latest.state === "PASS"
-                          ? "Declared scope reconciled"
-                          : latest.state === "BLOCKED"
-                            ? "Coverage needs attention"
-                            : "Your close needs a closer look"
-                      : "Start your first validation"}
-                  </h2>
-                  <p>
-                    {latest
-                      ? latest.state === "QUEUED"
-                        ? "Waiting for a worker. Results will refresh automatically when processing completes."
-                        : `${counts.FAIL || 0} failed checks and ${counts.BLOCKED || 0} blocked checks in the selected evidence scope.`
-                      : "Import independent source and FCCS evidence to begin."}
-                  </p>
-                </div>
-                {latest && <Badge value={latest.state} />}
-                <Link href="/exceptions" className="text-button">
-                  Review exceptions <ArrowRight size={16} />
-                </Link>
-              </section>
-              <div className="metrics">
-                <div className="metric">
-                  <span>
-                    Controls evaluated
-                    <Layers3 size={17} />
-                  </span>
-                  <strong>{checked}</strong>
-                  <small>
-                    {dashboard?.entities.length || 0} entities in scope
-                  </small>
-                </div>
-                <div className="metric">
-                  <span>
-                    Passed checks
-                    <Check size={17} />
-                  </span>
-                  <strong>{counts.PASS || 0}</strong>
-                  <small>Evidence-backed control results</small>
-                </div>
-                <div className="metric">
-                  <span>
-                    Financial exceptions
-                    <GitCompareArrows size={17} />
-                  </span>
-                  <strong className="negative">{counts.FAIL || 0}</strong>
-                  <small>Every non-zero difference retained</small>
-                </div>
-                <div className="metric">
-                  <span>
-                    Coverage blockers
-                    <ShieldCheck size={17} />
-                  </span>
-                  <strong>{counts.BLOCKED || 0}</strong>
-                  <small>Missing evidence stops assurance</small>
-                </div>
-              </div>
-              <div className="overview-grid">
-                <section className="card">
-                  <CardTitle
-                    title="Control coverage"
-                    subtitle="Results across the selected validation"
-                    action={<Badge value={latest?.state || "QUEUED"} />}
-                  />
-                  <div className="coverage-content">
-                    <div className="coverage-total">
-                      <strong>{checked}</strong>
-                      <span>evaluated controls</span>
-                    </div>
-                    <div className="stacked-bar">
-                      {["PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"].map(
-                        (state) => (
-                          <div
-                            key={state}
-                            className={state.toLowerCase()}
-                            style={{
-                              width: `${checked ? ((counts[state] || 0) / checked) * 100 : 0}%`,
-                            }}
-                          />
-                        ),
-                      )}
-                    </div>
-                    <div className="legend">
-                      {["PASS", "FAIL", "BLOCKED", "NOT_APPLICABLE"].map(
-                        (state) => (
-                          <div key={state}>
-                            <span
-                              className={`legend-dot ${state.toLowerCase()}`}
-                            />
-                            {state.replaceAll("_", " ")}
-                            <b>{counts[state] || 0}</b>
-                          </div>
-                        ),
-                      )}
-                    </div>
-                  </div>
-                  <div className="card-footer">
-                    <ShieldCheck size={16} /> Scope, precision and mappings
-                    checked before comparison
-                  </div>
-                </section>
-                <section className="card">
-                  <CardTitle
-                    title="Evidence at a glance"
-                    subtitle="Original artifacts for the selected run"
-                    action={
-                      <Link href="/sources" className="text-button">
-                        View all <ArrowRight size={15} />
-                      </Link>
-                    }
-                  />
-                  <div className="evidence-list">
-                    {batches
-                      .filter((batch) =>
-                        [latest?.gl_id, latest?.fccs_id].includes(batch.id),
-                      )
-                      .map((batch) => (
-                        <div key={batch.id}>
-                          <div className="file-icon">
-                            <FileText size={20} />
-                          </div>
-                          <div>
-                            <strong>
-                              {batch.side === "GL"
-                                ? "Independent general ledger"
-                                : "FCCS export snapshot"}
-                            </strong>
-                            <small>
-                              {batch.row_count} records ·{" "}
-                              {batch.entities.length} entities
-                            </small>
-                            <code>{batch.sha256.slice(0, 22)}…</code>
-                          </div>
-                          <Badge
-                            value={
-                              batch.manifest.complete
-                                ? "RECEIVED"
-                                : "INCOMPLETE"
-                            }
-                          />
-                        </div>
-                      ))}
-                  </div>
-                  <div className="card-footer">
-                    <Database size={16} />
-                    {dashboard?.database} · {dashboard?.oracle}
-                  </div>
-                </section>
-              </div>
-              <section className="card">
-                <CardTitle
-                  title="Exceptions requiring attention"
-                  subtitle="Exact differences at individual financial intersections"
-                  action={
-                    <Link href="/exceptions" className="text-button">
-                      Open workbench <ArrowRight size={15} />
-                    </Link>
-                  }
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Account / control</th>
-                        <th>Entity</th>
-                        <th>Currency</th>
-                        <th className="numeric">Source value</th>
-                        <th className="numeric">FCCS value</th>
-                        <th className="numeric">Difference</th>
-                        <th>Review</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {cases.slice(0, 5).map((item) => (
-                        <tr key={item.id}>
-                          <td>
-                            <button
-                              className="text-button"
-                              onClick={() => setDetail(item.check)}
-                            >
-                              {member(item.check.pov, "account")}
-                            </button>
-                            <small>{item.check.rule}</small>
-                          </td>
-                          <td>{member(item.check.pov, "entity")}</td>
-                          <td>{member(item.check.pov, "currency")}</td>
-                          <td className="numeric">
-                            {amount(item.check.expected)}
-                          </td>
-                          <td className="numeric">
-                            {amount(item.check.actual)}
-                          </td>
-                          <td className="numeric negative">
-                            {amount(item.check.variance)}
-                          </td>
-                          <td>
-                            <Badge value={item.state} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {!cases.length && (
-                  <Empty>No exceptions in the selected run.</Empty>
-                )}
-              </section>
-            </>
-          )}
-
-          {section === "runs" && (
-            <>
-              <section className="card">
-                <CardTitle
-                  title="Start a validation"
-                  subtitle="Reprocessing identical inputs returns the original deterministic run."
-                />
-                {runForm()}
-              </section>
-              <section className="card">
-                <CardTitle
-                  title="Validation history"
-                  subtitle={`${runs.length} captured runs`}
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Run</th>
-                        <th>Created</th>
-                        <th>Scope</th>
-                        <th>Result</th>
-                        <th>Checks</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {runs.map((run) => (
-                        <tr key={run.id}>
-                          <td>
-                            <code>{run.id.slice(0, 12)}</code>
-                          </td>
-                          <td>{date(run.created)}</td>
-                          <td>{run.entities.join(", ")}</td>
-                          <td>
-                            <Badge value={run.state} />
-                          </td>
-                          <td>
-                            {Object.values(run.counts).reduce(
-                              (a, b) => a + b,
-                              0,
-                            )}
-                          </td>
-                          <td>
-                            <button
-                              className="text-button"
-                              onClick={() => {
-                                setSelectedId(run.id);
-                                setNotice(
-                                  `Selected run ${run.id.slice(0, 12)}`,
-                                );
-                              }}
-                            >
-                              Inspect
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-              {selected && controlsTable()}
-            </>
-          )}
-
-          {["reconciliation", "journals", "intercompany", "currency"].includes(
-            section,
-          ) && (
-            <>
-              {section === "currency" && (
-                <div className="info-note">
-                  <ShieldCheck size={20} />
-                  <p>
-                    Rates and calculation parameters are tied to the approved
-                    policy. Expand a control to inspect the unrounded amount,
-                    rate precision and rounding stage.
-                  </p>
-                </div>
-              )}
-              {controlsTable()}
-            </>
-          )}
-
-          {section === "sources" && (
-            <>
-              <section className="card">
-                <CardTitle
-                  title="Import financial evidence"
-                  subtitle="Upload a ZIP containing data.csv and manifest.json, or a CSV with its source manifest."
-                />
-                <form
-                  className="upload-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const form = new FormData(event.currentTarget);
-                    action(async () => {
-                      await api(
-                        "/batches",
-                        { method: "POST", body: form },
-                        csrf,
-                      );
-                    }, "Evidence imported with original source fingerprint");
-                  }}
-                >
-                  <label className="dropzone">
-                    <Upload size={25} />
-                    <strong>Select a source package</strong>
-                    <span>UTF-8 CSV or ZIP · up to 20 MB</span>
-                    <input
-                      name="file"
-                      aria-label="Source package"
-                      type="file"
-                      accept=".csv,.zip"
-                      required
-                    />
-                  </label>
-                  <label>
-                    Source manifest for a CSV
-                    <textarea
-                      name="manifest"
-                      placeholder="Paste the JSON source manifest when importing a CSV. ZIP packages include their manifest."
-                      rows={5}
-                    />
-                  </label>
-                  <button
-                    className="primary"
-                    disabled={
-                      busy ||
-                      !["analyst", "integration_admin"].includes(user.role)
-                    }
-                  >
-                    <Upload size={16} />
-                    Import evidence
-                  </button>
-                </form>
-              </section>
-              <section className="card">
-                <CardTitle
-                  title="Source evidence"
-                  subtitle={`${batches.length} immutable snapshots`}
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Snapshot</th>
-                        <th>Source</th>
-                        <th>Records</th>
-                        <th>Extraction</th>
-                        <th>Declared completeness</th>
-                        <th>Original evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {batches.map((batch) => (
-                        <tr key={batch.id}>
-                          <td>
-                            <strong>{batch.name}</strong>
-                            <small className="hash">
-                              SHA-256 {batch.sha256}
-                            </small>
-                          </td>
-                          <td>{batch.side}</td>
-                          <td>{batch.row_count}</td>
-                          <td>{date(batch.manifest.extracted_at)}</td>
-                          <td>
-                            <Badge
-                              value={
-                                batch.manifest.complete &&
-                                batch.manifest.precision_verified
-                                  ? "ATTESTED"
-                                  : "INCOMPLETE"
-                              }
-                            />
-                          </td>
-                          <td>
-                            <a
-                              className="text-button"
-                              href={`/api/batches/${batch.id}/evidence`}
-                            >
-                              <ArrowDownToLine size={16} />
-                              Download
-                            </a>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            </>
-          )}
-
-          {section === "exceptions" && (
-            <section className="card">
-              <CardTitle
-                title="Exception workbench"
-                subtitle="Review actions retain the original financial outcome."
-              />
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Exception</th>
-                      <th>Entity</th>
-                      <th className="numeric">Exact difference</th>
-                      <th>Owner</th>
-                      <th>State</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cases.map((item) => (
-                      <tr key={item.id}>
-                        <td>
-                          <strong>{item.check.rule}</strong>
-                          <small>
-                            {member(item.check.pov, "account")} ·{" "}
-                            {item.check.explanation}
-                          </small>
-                        </td>
-                        <td>{member(item.check.pov, "entity")}</td>
-                        <td className="numeric negative">
-                          {amount(item.check.variance)}{" "}
-                          <small>{member(item.check.pov, "currency")}</small>
-                        </td>
-                        <td>
-                          {users.find((person) => person.id === item.owner)
-                            ?.name || "Unassigned"}
-                        </td>
-                        <td>
-                          <Badge value={item.state} />
-                        </td>
-                        <td>
-                          <button
-                            className="text-button"
-                            onClick={() => {
-                              setCaseDetail(item);
-                              api<typeof caseHistory>(
-                                `/exceptions/${item.id}/history`,
-                              )
-                                .then(setCaseHistory)
-                                .catch((e) => setError(e.message));
-                            }}
-                          >
-                            Review <ArrowRight size={15} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {!cases.length && (
-                <Empty>
-                  {latest?.state === "QUEUED"
-                    ? "Validation is queued. Exception review becomes available after processing."
-                    : "No exceptions in this scope."}
-                </Empty>
-              )}
-            </section>
-          )}
-
-          {section === "reports" && (
-            <>
-              <div className="report-grid">
-                {[
-                  [
-                    "zip",
-                    "Complete evidence bundle",
-                    "Original sources, full JSON results, CSV checks, PDF summary and SHA-256 checksums.",
-                  ],
-                  [
-                    "pdf",
-                    "Audit summary",
-                    "A printable summary of exceptions, scope and evidence fingerprints.",
-                  ],
-                  [
-                    "csv",
-                    "Control register",
-                    "Every check and exact amount, with formula-safe spreadsheet export.",
-                  ],
-                  [
-                    "json",
-                    "Reproducible results",
-                    "Full dimensional scope, original strings, calculation parameters and lineage.",
-                  ],
-                ].map(([extension, label, description]) => (
-                  <section className="card report-card" key={extension}>
-                    <div className="file-icon">
-                      <FileCheck2 size={26} />
-                    </div>
-                    <h2>{label}</h2>
-                    <p>{description}</p>
-                    {selected?.result ? (
-                      <a
-                        className="secondary"
-                        href={`/api/runs/${selected.id}/report/${extension}`}
-                      >
-                        <ArrowDownToLine size={16} />
-                        Download {extension.toUpperCase()}
-                      </a>
-                    ) : (
-                      <span>Choose a completed run</span>
-                    )}
-                  </section>
-                ))}
-              </div>
-              {selected?.result && (
-                <div className="info-note">
-                  <ShieldCheck size={23} />
-                  <div>
-                    <strong>Reproducible result fingerprint</strong>
-                    <code className="hash">
-                      {selected.result.result_sha256}
-                    </code>
-                    <p>
-                      Evidence exports and review actions are recorded in the
-                      audit trail.
-                    </p>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {section === "policies" && (
-            <>
-              <section className="card">
-                <CardTitle
-                  title="Mapping and calculation versions"
-                  subtitle="A separate finance approver activates each proposed version."
-                />
-                {policies.map((policy) => (
-                  <div className="policy-row" key={policy.id}>
+              {page === "overview" && (
+                <>
+                  <div className="s-hero">
                     <div>
-                      <strong>{policy.id}</strong>
-                      <small>
-                        Author {policy.author} ·{" "}
-                        {policy.approved_by
-                          ? `Approved by ${policy.approved_by}`
-                          : "Awaiting approval"}
-                      </small>
-                      <code className="hash">{policy.sha256}</code>
-                      <details>
-                        <summary>Inspect mappings and precision policy</summary>
-                        <pre>{JSON.stringify(policy.document, null, 2)}</pre>
-                      </details>
-                    </div>
-                    <Badge
-                      value={policy.approved_by ? "APPROVED" : "PENDING"}
-                    />
-                    {!policy.approved_by &&
-                      user.role === "finance_approver" && (
-                        <button
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            action(async () => {
-                              await api(
-                                `/policies/${policy.id}/approve`,
-                                { method: "POST" },
-                                csrf,
+                      <span className="s-eyebrow">
+                        YOUR CLOSE, UNDER CONTROL
+                      </span>
+                      <h2>
+                        Make every loaded
+                        <br />
+                        number traceable.
+                      </h2>
+                      <p>
+                        Prepare source files, check the complete period, and
+                        send an approved release to FCCS.
+                      </p>
+                      <div className="s-actions">
+                        {button(
+                          config
+                            ? "Open period files"
+                            : mode === "demo"
+                              ? "Load synthetic example"
+                              : "Configure application",
+                          () => {
+                            if (config) go("files");
+                            else if (mode === "demo")
+                              perform(
+                                "seed_demo",
+                                {},
+                                "Synthetic files loaded with one intentional whitespace error. Follow the workflow below.",
                               );
-                            }, "Policy independently approved")
-                          }
-                        >
-                          Approve
-                        </button>
-                      )}
-                  </div>
-                ))}
-              </section>
-              {["analyst", "integration_admin"].includes(user.role) && (
-                <section className="card">
-                  <CardTitle
-                    title="Propose a new policy"
-                    subtitle="Use a new ID and the complete versioned policy schema."
-                  />
-                  <form
-                    className="padded-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const data = new FormData(event.currentTarget);
-                      action(async () => {
-                        const document = JSON.parse(String(data.get("policy")));
-                        await api(
-                          "/policies",
-                          { method: "POST", body: JSON.stringify(document) },
-                          csrf,
-                        );
-                      }, "Policy proposed for independent approval");
-                    }}
-                  >
-                    <label>
-                      Policy JSON
-                      <textarea
-                        name="policy"
-                        rows={8}
-                        required
-                        defaultValue={
-                          policies[0]
-                            ? JSON.stringify(
-                                {
-                                  ...policies[0].document,
-                                  id: "proposed-policy-v2",
-                                },
-                                null,
-                                2,
-                              )
-                            : ""
-                        }
-                      />
-                    </label>
-                    <button className="primary" disabled={busy}>
-                      <Plus size={16} />
-                      Propose version
-                    </button>
-                  </form>
-                </section>
-              )}
-            </>
-          )}
-
-          {section === "connections" && connection && (
-            <>
-              <section className="card">
-                <CardTitle
-                  title="Oracle Financial Consolidation & Close"
-                  subtitle="Server-side configuration and user-context OAuth"
-                  action={<Badge value={connection.mode} />}
-                />
-                <div className="connection-grid">
-                  <div>
-                    <span>Application</span>
-                    <strong>{connection.application}</strong>
-                  </div>
-                  <div>
-                    <span>Environment</span>
-                    <strong>{connection.environment.toUpperCase()}</strong>
-                  </div>
-                  <div>
-                    <span>Tenant origin</span>
-                    <strong>{connection.origin}</strong>
-                  </div>
-                  <div>
-                    <span>Authentication</span>
-                    <strong>OAuth 2.0 · Server-side secret reference</strong>
-                  </div>
-                </div>
-                <div className="card-footer">
-                  <button
-                    className="primary"
-                    disabled={busy || user.role !== "integration_admin"}
-                    onClick={() =>
-                      action(
-                        async () => {
-                          const result = await api<{
-                            status: string;
-                            message?: string;
-                          }>("/connections/test", { method: "POST" }, csrf);
-                          setNotice(
-                            `${result.status} · ${result.message || "Application access verified"}`,
-                          );
-                          if (result.status === "BLOCKED")
-                            throw new Error(result.message);
-                        },
-                        connection.mode === "MOCK ONLY"
-                          ? "Mock connector tested. No Oracle connection was attempted."
-                          : "Connection check completed. Export capabilities still require tenant verification.",
-                      )
-                    }
-                  >
-                    <Link2 size={16} />
-                    Test configured connection
-                  </button>
-                </div>
-              </section>
-              <section className="card">
-                <CardTitle
-                  title="Capability inventory"
-                  subtitle="Verified contracts and tenant access are tracked independently."
-                />
-                {connection.capabilities.map((capability) => (
-                  <div className="policy-row" key={capability.name}>
-                    <strong>{capability.name}</strong>
-                    <Badge value={capability.state} />
-                  </div>
-                ))}
-              </section>
-              <div className="info-note">
-                <ShieldCheck size={21} />
-                <p>
-                  Integration administrators configure ORACLE_BASE_URL,
-                  ORACLE_APPLICATION and the approved token provider in the
-                  server environment. Live exports require tenant verification.
-                  Credentials stay on the server.
-                </p>
-              </div>
-            </>
-          )}
-
-          {section === "jobs" && (
-            <>
-              <div className="metrics three">
-                <div className="metric">
-                  <span>
-                    Processing mode
-                    <Activity size={17} />
-                  </span>
-                  <strong className="word-value">
-                    {jobs?.mode || "Loading"}
-                  </strong>
-                  <small>
-                    {jobs?.mode === "inline"
-                      ? "Local synchronous execution"
-                      : "Celery and Redis"}
-                  </small>
-                </div>
-                <div className="metric">
-                  <span>
-                    Queued validations
-                    <Clock3 size={17} />
-                  </span>
-                  <strong>
-                    {runs.filter((run) => run.state === "QUEUED").length}
-                  </strong>
-                  <small>Persisted before dispatch</small>
-                </div>
-                <div className="metric">
-                  <span>
-                    External alerts
-                    <Link2 size={17} />
-                  </span>
-                  <strong className="word-value">
-                    {jobs?.alert_configured ? "Configured" : "Unconfigured"}
-                  </strong>
-                  <small>Notification outbox is retained</small>
-                </div>
-              </div>
-
-              <section className="card">
-                <CardTitle
-                  title="Autonomous Oracle FCCS Agent"
-                  subtitle="End-to-end automation: ingests raw GL source files, applies configured FX rates and mapping rules, generates ready-to-load FCCS Data Management integration files, executes consolidation, and verifies every control down to the exact decimal cent."
-                  action={
-                    <button
-                      className="button primary"
-                      disabled={autoRunning}
-                      onClick={async () => {
-                        setAutoRunning(true);
-                        try {
-                          const res = await api<any>("/automation/run", { method: "POST" }, csrf);
-                          setAutoResult(res);
-                          setNotice("Autonomous FCCS pipeline executed successfully: " + res.status);
-                        } catch (err: any) {
-                          setError(err.message);
-                        } finally {
-                          setAutoRunning(false);
-                        }
-                      }}
-                    >
-                      {autoRunning ? (
-                        <>
-                          <LoaderCircle className="spin" size={16} /> Running Automation...
-                        </>
-                      ) : (
-                        <>
-                          <Play size={16} /> Run End-to-End FCCS Automation
-                        </>
-                      )}
-                    </button>
-                  }
-                />
-
-                {autoResult && (
-                  <div style={{ marginTop: "16px", padding: "16px", background: "var(--pale)", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                      <div>
-                        <strong style={{ fontSize: "15px" }}>Validation Status: </strong>
-                        <Badge value={autoResult.status} />
+                            else go("application");
+                          },
+                          !canPrepare,
+                        )}
+                        {button(
+                          "View workflow",
+                          () => go("guide"),
+                          false,
+                          true,
+                        )}
                       </div>
-                      <small style={{ color: "var(--muted)" }}>Executed: {date(autoResult.timestamp)}</small>
                     </div>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "10px", margin: "16px 0" }}>
-                      {autoResult.stages?.map((st: any, idx: number) => (
-                        <div key={idx} style={{ padding: "12px", background: "var(--surface)", borderRadius: "6px", border: "1px solid var(--line)" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
-                            <strong>{idx + 1}. {st.stage}</strong>
-                            <Badge value={st.status} />
+                    <div className="s-hero-card">
+                      <ShieldCheck size={30} />
+                      <span>RELEASE GATE</span>
+                      <strong>
+                        {state.releaseGates.length
+                          ? "Evidence required"
+                          : "Ready for review"}
+                      </strong>
+                      <p>
+                        {state.releaseGates.length
+                          ? state.releaseGates[0]
+                          : "All configured pre-load controls passed. Approver can create a release."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="s-stats">
+                    {[
+                      [
+                        "Active files",
+                        state.files.filter((f) => f.active).length,
+                        "Original evidence retained",
+                      ],
+                      [
+                        "Passing findings",
+                        run?.counts.PASS ?? "—",
+                        "Latest saved validation",
+                      ],
+                      [
+                        "Errors / blocked",
+                        run ? run.counts.FAIL + run.counts.BLOCKED : "—",
+                        "Every issue needs resolution",
+                      ],
+                      [
+                        "Approved releases",
+                        state.releases.length,
+                        "Immutable output packages",
+                      ],
+                    ].map(([title, value, hint]) => (
+                      <div className="s-stat" key={String(title)}>
+                        <span>{title}</span>
+                        <strong>{value}</strong>
+                        <small>{hint}</small>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="s-two">
+                    <Panel
+                      title="Period readiness"
+                      sub={
+                        state.scope.scenario +
+                        " · " +
+                        state.scope.year +
+                        " · " +
+                        state.scope.period
+                      }
+                    >
+                      {[
+                        [
+                          "Application",
+                          config
+                            ? "Version " +
+                              config.version +
+                              (config.approvedBy
+                                ? " · approved"
+                                : " · approval required")
+                            : "Not configured",
+                          "application",
+                        ],
+                        [
+                          "Evidence",
+                          state.files.filter(
+                            (f) => f.active && f.kind === "source",
+                          ).length + " source files",
+                          "files",
+                        ],
+                        [
+                          "Validation",
+                          run ? run.status + " · " + time(run.at) : "Not run",
+                          "validation",
+                        ],
+                        [
+                          "Release",
+                          state.releaseGates.length + " open gate requirements",
+                          "releases",
+                        ],
+                      ].map(([title, value, target]) => (
+                        <button
+                          className="s-workflow-row"
+                          key={title}
+                          onClick={() => go(target as Page)}
+                        >
+                          <div>
+                            <strong>{title}</strong>
+                            <span>{value}</span>
                           </div>
-                          <small style={{ color: "var(--muted)" }}>{st.message}</small>
-                        </div>
+                          <FileCheck2 size={20} />
+                        </button>
                       ))}
-                    </div>
-
-                    <div style={{ marginTop: "16px" }}>
-                      <strong style={{ display: "block", marginBottom: "8px" }}>Generated FCCS Deliverables:</strong>
-                      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-                        <a
-                          className="button secondary"
-                          href="/api/automation/download/fccs_data_management_load.csv"
-                          download="fccs_data_management_load.csv"
-                        >
-                          <ArrowDownToLine size={15} /> Download FCCS Load File (.csv)
-                        </a>
-                        <a
-                          className="button secondary"
-                          href="/api/automation/download/fccs_exchange_rates.csv"
-                          download="fccs_exchange_rates.csv"
-                        >
-                          <ArrowDownToLine size={15} /> Download Exchange Rates (.csv)
-                        </a>
-                        <a
-                          className="button secondary"
-                          href="/api/automation/download/fccs_account_mappings.csv"
-                          download="fccs_account_mappings.csv"
-                        >
-                          <ArrowDownToLine size={15} /> Download Account Mappings (.csv)
-                        </a>
+                    </Panel>
+                    <Panel title="What a passed result means">
+                      <p>
+                        All configured checks passed for the exact files and
+                        configuration in the release.
+                      </p>
+                      <p>
+                        FCCS loading, translation, elimination and consolidation
+                        still run in Oracle. Upload the resulting cells here to
+                        independently compare the outcome.
+                      </p>
+                      <div className="s-callout">
+                        Unconfigured business logic cannot be certified. Add it
+                        as a supported rule, or record it as a required
+                        unsupported control to block release.
                       </div>
-                    </div>
+                    </Panel>
                   </div>
-                )}
-              </section>
-
-              <section className="card">
-                <CardTitle
-                  title="FCCS Currency Exchange Rates"
-                  subtitle="Configured FX rates for automated multi-currency translation into FCCS reporting currencies."
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>From Currency</th>
-                        <th>To Currency</th>
-                        <th>Rate Type</th>
-                        <th>Scenario</th>
-                        <th>Year / Period</th>
-                        <th>Rate</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {autoRates.map((r, i) => (
-                        <tr key={i}>
-                          <td><strong>{r.from_currency}</strong></td>
-                          <td><strong>{r.to_currency}</strong></td>
-                          <td>{r.rate_type}</td>
-                          <td>{r.scenario}</td>
-                          <td>{r.year} · {r.period}</td>
-                          <td><code>{r.rate}</code></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div style={{ marginTop: "16px", padding: "16px", background: "var(--pale)", borderRadius: "8px" }}>
-                  <strong style={{ display: "block", marginBottom: "12px" }}>Add / Update Currency Rate</strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" }}>
-                    <input
-                      type="text"
-                      placeholder="From (e.g. USD)"
-                      value={newRate.from}
-                      onChange={(e) => setNewRate({ ...newRate, from: e.target.value.toUpperCase() })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    />
-                    <input
-                      type="text"
-                      placeholder="To (e.g. EUR)"
-                      value={newRate.to}
-                      onChange={(e) => setNewRate({ ...newRate, to: e.target.value.toUpperCase() })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Rate (e.g. 0.880000)"
-                      value={newRate.rate}
-                      onChange={(e) => setNewRate({ ...newRate, rate: e.target.value })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    />
-                    <select
-                      value={newRate.type}
-                      onChange={(e) => setNewRate({ ...newRate, type: e.target.value })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    >
-                      <option value="Closing">Closing</option>
-                      <option value="Average">Average</option>
-                      <option value="Historical">Historical</option>
-                    </select>
-                    <button
-                      className="button secondary"
-                      onClick={async () => {
-                        const updated = [...autoRates, { from_currency: newRate.from, to_currency: newRate.to, rate: newRate.rate, rate_type: newRate.type, scenario: "Actual", year: "FY26", period: "Nov" }];
-                        setAutoRates(updated);
-                        await api("/automation/rates", { method: "POST", body: JSON.stringify(updated) }, csrf);
-                        setNotice(`Added exchange rate ${newRate.from} -> ${newRate.to}`);
-                      }}
-                    >
-                      <Plus size={15} /> Add Rate
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <section className="card">
-                <CardTitle
-                  title="FCCS Consolidation & Account Mappings"
-                  subtitle="Source ERP chart of accounts to FCCS target accounts and legal entity ownership rules."
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Source Account</th>
-                        <th>Target FCCS Account</th>
-                        <th>Sign Multiplier</th>
-                        <th>Category</th>
-                        <th>Description</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {autoRules.account_mappings?.map((m: any, i: number) => (
-                        <tr key={i}>
-                          <td><code>{m.source_account}</code></td>
-                          <td><strong>{m.target_account}</strong></td>
-                          <td><span className="badge">{m.sign > 0 ? "+1 (Debit)" : "-1 (Credit)"}</span></td>
-                          <td>{m.category}</td>
-                          <td><small>{m.description}</small></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div style={{ marginTop: "16px", padding: "16px", background: "var(--pale)", borderRadius: "8px" }}>
-                  <strong style={{ display: "block", marginBottom: "12px" }}>Add Account Mapping Rule</strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px" }}>
-                    <input
-                      type="text"
-                      placeholder="Source Account"
-                      value={newMap.source}
-                      onChange={(e) => setNewMap({ ...newMap, source: e.target.value })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Target FCCS Account"
-                      value={newMap.target}
-                      onChange={(e) => setNewMap({ ...newMap, target: e.target.value })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    />
-                    <select
-                      value={newMap.sign}
-                      onChange={(e) => setNewMap({ ...newMap, sign: Number(e.target.value) })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    >
-                      <option value={1}>+1 (Debit Normal)</option>
-                      <option value={-1}>-1 (Credit Invert)</option>
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="Description"
-                      value={newMap.desc}
-                      onChange={(e) => setNewMap({ ...newMap, desc: e.target.value })}
-                      style={{ padding: "8px", borderRadius: "4px", border: "1px solid var(--line)" }}
-                    />
-                    <button
-                      className="button secondary"
-                      onClick={async () => {
-                        if (!newMap.source || !newMap.target) return;
-                        const updated = [...(autoRules.account_mappings || []), { source_account: newMap.source, target_account: newMap.target, sign: newMap.sign, category: newMap.cat, description: newMap.desc }];
-                        const newRules = { ...autoRules, account_mappings: updated };
-                        setAutoRules(newRules);
-                        await api("/automation/rules", { method: "POST", body: JSON.stringify(newRules) }, csrf);
-                        setNotice(`Added account mapping ${newMap.source} -> ${newMap.target}`);
-                        setNewMap({ source: "", target: "", sign: 1, desc: "", cat: "Asset" });
-                      }}
-                    >
-                      <Plus size={15} /> Add Mapping
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <section className="card">
-                <CardTitle
-                  title="Validation schedules"
-                  subtitle="Recheck selected immutable snapshots on an interval. Source freshness remains enforced."
-                />
-                {schedules.map((schedule) => (
-                  <div className="policy-row" key={schedule.id}>
-                    <div>
-                      <strong>{schedule.name}</strong>
-                      <small>
-                        Every {schedule.interval_minutes} minutes · Next{" "}
-                        {date(schedule.next_due)}
-                      </small>
-                    </div>
-                    <Badge value={schedule.enabled ? "ACTIVE" : "DISABLED"} />
-                    {schedule.enabled && user.role === "integration_admin" && (
-                      <button
-                        className="text-button"
-                        onClick={() =>
-                          action(async () => {
-                            await api(
-                              `/schedules/${schedule.id}`,
-                              { method: "DELETE" },
-                              csrf,
-                            );
-                          }, "Schedule disabled")
-                        }
-                      >
-                        Disable
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {!schedules.length && (
-                  <Empty>
-                    No active schedules. Start the Compose worker and beat
-                    services to enable durable scheduling.
-                  </Empty>
-                )}
-                {user.role === "integration_admin" && runForm(true)}
-              </section>
-              <section className="card">
-                <CardTitle title="Job and notification history" />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Run</th>
-                        <th>Validation state</th>
-                        <th>Execution attempts</th>
-                        <th>Notification</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {runs.map((run) => (
-                        <tr key={run.id}>
-                          <td>
-                            <code>{run.id.slice(0, 12)}</code>
-                          </td>
-                          <td>
-                            <Badge value={run.state} />
-                          </td>
-                          <td>{run.attempts}</td>
-                          <td>
-                            {jobs?.notifications.find(
-                              (item) => item.run_id === run.id,
-                            )?.state || "Awaiting completion"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            </>
-          )}
-
-          {section === "history" && (
-            <section className="card">
-              <CardTitle
-                title="Compare validation snapshots"
-                subtitle="Compare exact source and FCCS amounts at the same financial intersection."
-              />
-              <div className="padded-form">
-                <label>
-                  Comparison run
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      if (!e.target.value) setCompare(null);
-                      else
-                        api<Run>(`/runs/${e.target.value}`)
-                          .then(setCompare)
-                          .catch((error) => setError(error.message));
-                    }}
+                </>
+              )}
+              {page === "application" && configForm()}
+              {page === "files" && (
+                <>
+                  <Panel
+                    title="Close scope"
+                    sub="Validate one scenario, year and period at a time. Old files remain preserved; deactivate files outside the new scope."
                   >
-                    <option value="">Choose another validation</option>
-                    {runs
-                      .filter((run) => run.id !== selectedId)
-                      .map((run) => (
-                        <option key={run.id} value={run.id}>
-                          {run.id.slice(0, 12)} · {run.state} ·{" "}
-                          {date(run.created)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              </div>
-              {compare ? (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Entity / account</th>
-                        <th>Selected source</th>
-                        <th>Previous source</th>
-                        <th>Selected FCCS</th>
-                        <th>Previous FCCS</th>
-                        <th>Change</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(selected?.result?.checks || [])
-                        .filter((check) => check.rule.startsWith("C04"))
-                        .map((check) => {
-                          const previous = compare.result?.checks.find(
-                            (item) =>
-                              item.rule === check.rule &&
-                              JSON.stringify(item.pov) ===
-                                JSON.stringify(check.pov),
-                          );
-                          return (
-                            <tr key={check.fingerprint}>
-                              <td>
-                                {member(check.pov, "entity")} /{" "}
-                                {member(check.pov, "account")}
-                                <small>{member(check.pov, "currency")}</small>
-                              </td>
-                              <td className="numeric">
-                                {amount(check.expected)}
-                              </td>
-                              <td className="numeric">
-                                {amount(previous?.expected)}
-                              </td>
-                              <td className="numeric">
-                                {amount(check.actual)}
-                              </td>
-                              <td className="numeric">
-                                {amount(previous?.actual)}
-                              </td>
-                              <td>
-                                <Badge
-                                  value={
-                                    !previous
-                                      ? "MISSING"
-                                      : previous.actual !== check.actual ||
-                                          previous.expected !== check.expected
-                                        ? "CHANGED"
-                                        : "UNCHANGED"
+                    {scope && (
+                      <>
+                        <div className="s-form-grid">
+                          {(["scenario", "year", "period"] as const).map(
+                            (d) => (
+                              <Field key={d} label={d}>
+                                <input
+                                  value={scope[d]}
+                                  onChange={(e) =>
+                                    setScope({ ...scope, [d]: e.target.value })
                                   }
                                 />
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <Empty>
-                  Choose a second captured run to inspect historical changes.
-                </Empty>
-              )}
-            </section>
-          )}
-
-          {section === "administration" && (
-            <>
-              <section className="card">
-                <CardTitle
-                  title="People and entity access"
-                  subtitle="Role permissions are enforced on the server for every action and download."
-                />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Person</th>
-                        <th>Role</th>
-                        <th>Entity scope</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {users.map((person) => (
-                        <tr key={person.id}>
-                          <td>
-                            <strong>{person.name}</strong>
-                            <small>{person.id}</small>
-                          </td>
-                          <td>{person.role.replaceAll("_", " ")}</td>
-                          <td>
-                            {person.entities.includes("*")
-                              ? "All authorized entities"
-                              : person.entities.join(", ")}
-                          </td>
-                          <td>
-                            <Badge value="ACTIVE" />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-              {user.role === "integration_admin" && (
-                <section className="card">
-                  <CardTitle
-                    title="Provision enterprise identity"
-                    subtitle="Use the exact OIDC subject issued by your approved identity provider."
-                  />
-                  <form
-                    className="form-grid"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const form = new FormData(event.currentTarget);
-                      action(async () => {
-                        await api(
-                          "/users",
-                          {
-                            method: "POST",
-                            body: JSON.stringify({
-                              subject: form.get("subject"),
-                              name: form.get("name"),
-                              role: form.get("role"),
-                              entities: String(form.get("entities"))
-                                .split(",")
-                                .map((s) => s.trim()),
-                            }),
-                          },
-                          csrf,
-                        );
-                      }, "Scoped identity provisioned");
-                    }}
+                              </Field>
+                            ),
+                          )}
+                          <Field label="Expected entities, comma separated">
+                            <input
+                              value={scope.entities.join(",")}
+                              onChange={(e) =>
+                                setScope({
+                                  ...scope,
+                                  entities: e.target.value
+                                    .split(",")
+                                    .map((x) => x.trim()),
+                                })
+                              }
+                            />
+                          </Field>
+                        </div>
+                        {button(
+                          "Save period scope",
+                          () =>
+                            perform(
+                              "set_scope",
+                              { scope },
+                              "Period scope saved. Revalidate current files.",
+                            ),
+                          !canPrepare,
+                        )}
+                      </>
+                    )}
+                  </Panel>
+                  <Panel
+                    title="Upload evidence"
+                    sub="UTF-8 CSV · maximum 2 MB per file and 10,000 source records per validation. Uploads stay in this web application."
                   >
-                    <label>
-                      OIDC subject
-                      <input name="subject" required />
-                    </label>
-                    <label>
-                      Display name
-                      <input name="name" required />
-                    </label>
-                    <label>
-                      Role
-                      <select name="role">
-                        {[
-                          "viewer",
-                          "analyst",
-                          "reviewer",
-                          "finance_approver",
-                          "integration_admin",
-                          "auditor",
-                        ].map((role) => (
-                          <option key={role}>{role}</option>
+                    <div className="s-upload">
+                      <Upload size={30} />
+                      <div>
+                        <h3>Choose the evidence type</h3>
+                        <p>
+                          Source files are combined. A new file with the same
+                          name replaces the active version while preserving the
+                          original.
+                        </p>
+                      </div>
+                      <select
+                        aria-label="Evidence type"
+                        value={kind}
+                        onChange={(e) => setKind(e.target.value)}
+                      >
+                        {fileKinds.map(([id, title]) => (
+                          <option key={id} value={id}>
+                            {title}
+                          </option>
                         ))}
                       </select>
-                    </label>
-                    <label>
-                      Authorized entities
-                      <input
-                        name="entities"
-                        required
-                        placeholder="US100, GB200"
-                      />
-                    </label>
-                    <button className="primary" disabled={busy}>
-                      <Plus size={16} />
-                      Provision user
-                    </button>
-                  </form>
-                </section>
+                      <label
+                        className={
+                          "s-button " + (busy || !canPrepare ? "disabled" : "")
+                        }
+                      >
+                        Choose CSV files
+                        <input
+                          aria-label="Upload CSV files"
+                          hidden
+                          type="file"
+                          accept=".csv,text/csv"
+                          multiple={kind === "source"}
+                          disabled={busy || !canPrepare}
+                          onChange={upload}
+                        />
+                      </label>
+                    </div>
+                    <div className="s-callout">
+                      Coverage must be independently obtained from the source:
+                      source_id, entity, currency, row_count, total,
+                      absolute_total. Do not manufacture totals from an
+                      incomplete uploaded extract.
+                    </div>
+                  </Panel>
+                  <Panel
+                    title="Evidence inventory"
+                    sub="Every replacement gets a new SHA-256 hash and keeps its previous version."
+                  >
+                    {!state.files.length ? (
+                      <Empty>
+                        Upload source files and supporting evidence to begin.
+                      </Empty>
+                    ) : (
+                      <div className="s-table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>File</th>
+                              <th>Type</th>
+                              <th>Version status</th>
+                              <th>Provenance</th>
+                              <th>Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {[...state.files].reverse().map((f) => (
+                              <tr key={f.id}>
+                                <td>
+                                  <a href={"/api/studio/file/" + f.id}>
+                                    {f.name}
+                                  </a>
+                                  <small>
+                                    {(f.bytes / 1024).toFixed(1)} KB · SHA{" "}
+                                    {short(f.hash)}
+                                  </small>
+                                </td>
+                                <td>
+                                  {fileKinds.find(([k]) => k === f.kind)?.[1]}
+                                </td>
+                                <td>
+                                  <Badge
+                                    value={f.active ? "Active" : "Preserved"}
+                                  />
+                                </td>
+                                <td>
+                                  {f.uploadedBy}
+                                  <small>
+                                    {time(f.at)}
+                                    {f.parentId ? " · approved correction" : ""}
+                                  </small>
+                                </td>
+                                <td>
+                                  {f.active &&
+                                    button(
+                                      "Deactivate",
+                                      () =>
+                                        perform(
+                                          "deactivate",
+                                          { fileId: f.id },
+                                          "File deactivated. Its original evidence remains available.",
+                                        ),
+                                      !canPrepare,
+                                      true,
+                                    )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </Panel>
+                </>
               )}
-              {audit && (
-                <section className="card">
-                  <CardTitle
-                    title="Audit trail"
-                    subtitle="Append-only events with a verifiable SHA-256 chain"
-                    action={
-                      <Badge
-                        value={
-                          audit.chain_valid
-                            ? "CHAIN VERIFIED"
-                            : "INTEGRITY FAILURE"
+              {page === "rules" && draft && (
+                <>
+                  <Panel
+                    title="Built-in controls"
+                    sub="These settings change your draft. Save a configuration version after editing."
+                    action={button(
+                      "Save rule configuration",
+                      () =>
+                        perform(
+                          "save_config",
+                          { profile: draft },
+                          "Rule configuration version saved. Requalify and approve it.",
+                        ),
+                      !canPrepare,
+                    )}
+                  >
+                    <div className="s-control-grid">
+                      {[
+                        ["Trial balance", "trialBalance", draft.trialBalance],
+                        ["Journal balance", "journals", draft.journalBalance],
+                        [
+                          "Intercompany matching",
+                          "intercompany",
+                          draft.intercompany.enabled,
+                        ],
+                        ["Exchange rate coverage", "fx", draft.fx.enabled],
+                      ].map(([label, id, checked]) => (
+                        <div className="s-control" key={String(id)}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(checked)}
+                              onChange={(e) => {
+                                if (id === "trialBalance")
+                                  edit({ trialBalance: e.target.checked });
+                                else if (id === "journals")
+                                  edit({ journalBalance: e.target.checked });
+                                else if (id === "intercompany")
+                                  edit({
+                                    intercompany: {
+                                      ...draft.intercompany,
+                                      enabled: e.target.checked,
+                                    },
+                                  });
+                                else
+                                  edit({
+                                    fx: {
+                                      ...draft.fx,
+                                      enabled: e.target.checked,
+                                    },
+                                  });
+                              }}
+                            />
+                            <strong>{label}</strong>
+                          </label>
+                          {!checked && (
+                            <Field label="Reason this control does not apply">
+                              <input
+                                value={
+                                  draft.exclusions[
+                                    id as keyof Profile["exclusions"]
+                                  ]
+                                }
+                                onChange={(e) =>
+                                  edit({
+                                    exclusions: {
+                                      ...draft.exclusions,
+                                      [String(id)]: e.target.value,
+                                    },
+                                  })
+                                }
+                              />
+                            </Field>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <details open>
+                      <summary>Intercompany and FX configuration</summary>
+                      <div className="s-form-grid">
+                        <Field label="No-partner member">
+                          <input
+                            value={draft.intercompany.noPartner}
+                            onChange={(e) =>
+                              edit({
+                                intercompany: {
+                                  ...draft.intercompany,
+                                  noPartner: e.target.value,
+                                },
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Reporting currency">
+                          <select
+                            value={draft.fx.reportingCurrency}
+                            onChange={(e) =>
+                              edit({
+                                fx: {
+                                  ...draft.fx,
+                                  reportingCurrency: e.target.value,
+                                },
+                              })
+                            }
+                          >
+                            {draft.dimensions.currency.map((c) => (
+                              <option key={c}>{c}</option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field label="Preview decimal places">
+                          <input
+                            type="number"
+                            min={0}
+                            max={18}
+                            value={draft.fx.scale}
+                            onChange={(e) =>
+                              edit({
+                                fx: {
+                                  ...draft.fx,
+                                  scale: Number(e.target.value),
+                                },
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Preview rounding">
+                          <select
+                            value={draft.fx.rounding}
+                            onChange={(e) =>
+                              edit({
+                                fx: {
+                                  ...draft.fx,
+                                  rounding: e.target.value as
+                                    "HALF_EVEN" | "HALF_UP",
+                                },
+                              })
+                            }
+                          >
+                            <option>HALF_EVEN</option>
+                            <option>HALF_UP</option>
+                          </select>
+                        </Field>
+                      </div>
+                      {draft.intercompany.pairs.map((p, i) => (
+                        <div className="s-form-grid" key={i}>
+                          <Field label="Receivable / first account">
+                            <input
+                              value={p.account}
+                              onChange={(e) =>
+                                edit({
+                                  intercompany: {
+                                    ...draft.intercompany,
+                                    pairs: draft.intercompany.pairs.map(
+                                      (v, j) =>
+                                        i === j
+                                          ? { ...v, account: e.target.value }
+                                          : v,
+                                    ),
+                                  },
+                                })
+                              }
+                            />
+                          </Field>
+                          <Field label="Payable / reciprocal account">
+                            <input
+                              value={p.counterAccount}
+                              onChange={(e) =>
+                                edit({
+                                  intercompany: {
+                                    ...draft.intercompany,
+                                    pairs: draft.intercompany.pairs.map(
+                                      (v, j) =>
+                                        i === j
+                                          ? {
+                                              ...v,
+                                              counterAccount: e.target.value,
+                                            }
+                                          : v,
+                                    ),
+                                  },
+                                })
+                              }
+                            />
+                          </Field>
+                          {button(
+                            "Remove pair",
+                            () =>
+                              edit({
+                                intercompany: {
+                                  ...draft.intercompany,
+                                  pairs: draft.intercompany.pairs.filter(
+                                    (_, j) => j !== i,
+                                  ),
+                                },
+                              }),
+                            false,
+                            true,
+                          )}
+                        </div>
+                      ))}
+                      {button(
+                        "Add account pair",
+                        () =>
+                          edit({
+                            intercompany: {
+                              ...draft.intercompany,
+                              pairs: [
+                                ...draft.intercompany.pairs,
+                                { account: "", counterAccount: "" },
+                              ],
+                            },
+                          }),
+                        false,
+                        true,
+                      )}
+                      <div className="s-form-grid">
+                        {draft.dimensions.account.map((a) => (
+                          <Field key={a} label={"Rate type · " + a}>
+                            <input
+                              value={draft.fx.accountRateTypes[a] || ""}
+                              onChange={(e) =>
+                                edit({
+                                  fx: {
+                                    ...draft.fx,
+                                    accountRateTypes: {
+                                      ...draft.fx.accountRateTypes,
+                                      [a]: e.target.value,
+                                    },
+                                  },
+                                })
+                              }
+                            />
+                          </Field>
+                        ))}
+                      </div>
+                    </details>
+                    <p className="s-muted">
+                      Intercompany matching checks reciprocal balances in a
+                      common currency. FX previews use your supplied rate and
+                      rounding rule. Neither executes Oracle elimination,
+                      historical overrides, CTA, ownership or consolidation
+                      logic.
+                    </p>
+                  </Panel>
+                  <Panel
+                    title="Custom rule builder"
+                    sub="Rules use exact arithmetic. Currency and period grouping are mandatory; no executable scripts are accepted."
+                  >
+                    <div className="s-form-grid">
+                      <Field label="Rule ID">
+                        <input
+                          value={rule.id}
+                          onChange={(e) =>
+                            setRule({ ...rule, id: e.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field label="Rule name">
+                        <input
+                          value={rule.name}
+                          onChange={(e) =>
+                            setRule({ ...rule, name: e.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field label="Rule type">
+                        <select
+                          value={rule.type}
+                          onChange={(e) =>
+                            setRule({
+                              ...rule,
+                              type: e.target.value as Rule["type"],
+                            })
+                          }
+                        >
+                          <option value="sum_zero">
+                            Selected amounts sum to zero
+                          </option>
+                          <option value="sum_equals">
+                            Selected amounts equal a value
+                          </option>
+                          <option value="required_member">
+                            Required member exists
+                          </option>
+                        </select>
+                      </Field>
+                      <Field label="Expected exact amount">
+                        <input
+                          value={rule.expected}
+                          onChange={(e) =>
+                            setRule({ ...rule, expected: e.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field label="Group by, comma separated">
+                        <input
+                          value={rule.groupBy.join(",")}
+                          onChange={(e) =>
+                            setRule({
+                              ...rule,
+                              groupBy: e.target.value
+                                .split(",")
+                                .map((s) => s.trim()),
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field label="Filter JSON (dimension to member list)">
+                        <input
+                          value={ruleFilter}
+                          onChange={(e) => setRuleFilter(e.target.value)}
+                          placeholder={'{"account":["Cash","Equity"]}'}
+                        />
+                      </Field>
+                      {rule.type === "required_member" && (
+                        <>
+                          <Field label="Required member dimension">
+                            <input
+                              value={rule.memberDimension}
+                              onChange={(e) =>
+                                setRule({
+                                  ...rule,
+                                  memberDimension: e.target.value,
+                                })
+                              }
+                            />
+                          </Field>
+                          <Field label="Required member">
+                            <input
+                              value={rule.member}
+                              onChange={(e) =>
+                                setRule({ ...rule, member: e.target.value })
+                              }
+                            />
+                          </Field>
+                        </>
+                      )}
+                    </div>
+                    {button(
+                      "Add rule to draft",
+                      () => {
+                        try {
+                          const next = {
+                            ...rule,
+                            filter: JSON.parse(ruleFilter),
+                          };
+                          edit({
+                            rules: [
+                              ...draft.rules.filter((r) => r.id !== rule.id),
+                              next,
+                            ],
+                          });
+                          setNotice(
+                            "Rule added to draft. Save the rule configuration, then qualify it.",
+                          );
+                        } catch {
+                          setError("Filter must be valid JSON.");
+                        }
+                      },
+                      !rule.id || !rule.name,
+                      true,
+                    )}
+                    {draft.rules.map((r) => (
+                      <div className="s-row" key={r.id}>
+                        <div>
+                          <strong>{r.name}</strong>
+                          <small>
+                            {r.id} · {r.type} ·{" "}
+                            {config?.ruleTests[r.id]
+                              ? "Evidence recorded for saved version"
+                              : "Positive and negative examples required"}
+                          </small>
+                        </div>
+                        <button
+                          className="s-link"
+                          onClick={() =>
+                            edit({
+                              rules: draft.rules.filter((v) => v.id !== r.id),
+                            })
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </Panel>
+                  <Panel
+                    title="Qualify a saved custom rule"
+                    sub="Supply valid source CSV examples: one must pass and one must produce a financial FAIL, not a missing-data BLOCKED result."
+                  >
+                    <div className="s-form-grid">
+                      <Field label="Saved rule">
+                        <select
+                          value={testRule}
+                          onChange={(e) => setTestRule(e.target.value)}
+                        >
+                          <option value="">Choose rule</option>
+                          {config?.profile.rules.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Passing example CSV">
+                        <input
+                          type="file"
+                          accept=".csv"
+                          onChange={async (e) => {
+                            try {
+                              setPassCsv(
+                                await readCsvFile(e.target.files?.[0]),
+                              );
+                            } catch (error) {
+                              setPassCsv("");
+                              setError((error as Error).message);
+                            }
+                          }}
+                        />
+                      </Field>
+                      <Field label="Failing example CSV">
+                        <input
+                          type="file"
+                          accept=".csv"
+                          onChange={async (e) => {
+                            try {
+                              setFailCsv(
+                                await readCsvFile(e.target.files?.[0]),
+                              );
+                            } catch (error) {
+                              setFailCsv("");
+                              setError((error as Error).message);
+                            }
+                          }}
+                        />
+                      </Field>
+                    </div>
+                    {button(
+                      "Test both examples",
+                      () =>
+                        perform(
+                          "test_rule",
+                          { ruleId: testRule, passCsv, failCsv },
+                          "Positive and negative rule evidence recorded.",
+                        ),
+                      !canPrepare ||
+                        !testRule ||
+                        !passCsv ||
+                        !failCsv ||
+                        Boolean(config?.approvedBy),
+                    )}
+                  </Panel>
+                  <Panel
+                    title="Required controls outside this engine"
+                    sub="Record an unsupported requirement here to block release until an implemented control is available."
+                  >
+                    {draft.externalControls.map((c, i) => (
+                      <div className="s-form-grid" key={i}>
+                        <Field label="Control name">
+                          <input
+                            value={c.name}
+                            onChange={(e) =>
+                              edit({
+                                externalControls: draft.externalControls.map(
+                                  (v, j) =>
+                                    i === j
+                                      ? { ...v, name: e.target.value }
+                                      : v,
+                                ),
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Reason / required evidence">
+                          <input
+                            value={c.reason}
+                            onChange={(e) =>
+                              edit({
+                                externalControls: draft.externalControls.map(
+                                  (v, j) =>
+                                    i === j
+                                      ? { ...v, reason: e.target.value }
+                                      : v,
+                                ),
+                              })
+                            }
+                          />
+                        </Field>
+                        {button(
+                          "Remove requirement",
+                          () =>
+                            edit({
+                              externalControls: draft.externalControls.filter(
+                                (_, j) => j !== i,
+                              ),
+                            }),
+                          false,
+                          true,
+                        )}
+                      </div>
+                    ))}
+                    {button(
+                      "Add required control",
+                      () =>
+                        edit({
+                          externalControls: [
+                            ...draft.externalControls,
+                            { name: "", reason: "" },
+                          ],
+                        }),
+                      false,
+                      true,
+                    )}
+                  </Panel>
+                </>
+              )}
+              {page === "validation" && (
+                <>
+                  <Panel
+                    title="Validate the current period"
+                    sub="Checks use the saved configuration version and active evidence. Changing either requires another run."
+                    action={button(
+                      "Run validation",
+                      () =>
+                        perform(
+                          "validate",
+                          {},
+                          "Validation finished. Review the calculated findings below.",
+                        ),
+                      !config || !canPrepare,
+                    )}
+                  >
+                    <div className="s-row">
+                      <span>
+                        {state.scope.scenario} / {state.scope.year} /{" "}
+                        {state.scope.period} · {state.scope.entities.join(", ")}
+                      </span>
+                      {run && <Badge value={run.status} />}
+                    </div>
+                    {run && (
+                      <p className="s-muted">
+                        Latest run {time(run.at)} · configuration{" "}
+                        {short(run.configId)} · input hash{" "}
+                        {short(run.inputHash)}. Release readiness is
+                        recalculated separately against current files.
+                      </p>
+                    )}
+                  </Panel>
+                  {run ? (
+                    <>
+                      <div className="s-stats">
+                        {(["PASS", "FAIL", "BLOCKED"] as const).map(
+                          (status) => (
+                            <div key={status} className="s-stat">
+                              <Badge value={status} />
+                              <strong>{run.counts[status]}</strong>
+                              <small>Calculated findings</small>
+                            </div>
+                          ),
+                        )}
+                        <div className="s-stat">
+                          <a href={"/api/studio/run/" + run.id}>
+                            Download full validation
+                          </a>
+                          <small>JSON with all records and lineage</small>
+                        </div>
+                      </div>
+                      <Panel
+                        title="Validation findings"
+                        sub="The screen displays up to 1,000 findings. The full downloadable report retains every finding."
+                      >
+                        <Findings items={run.findings} />
+                      </Panel>
+                      {Boolean(run.corrections.length) && (
+                        <Panel title="Supported correction proposals">
+                          <p>
+                            {run.corrections.length} whitespace corrections can
+                            be reviewed. No amount, rate or balancing adjustment
+                            is inferred.
+                          </p>
+                          {button(
+                            "Propose automatic corrections",
+                            () =>
+                              perform(
+                                "propose_trim",
+                                {},
+                                "Correction proposal created. A different approver must review and apply it.",
+                              ),
+                            !canPrepare,
+                          )}
+                        </Panel>
+                      )}
+                      {Boolean(run.fxPreview.length) && (
+                        <Panel
+                          title="FX multiplication preview"
+                          sub="Illustrative per-record calculation using supplied rates. Original entity currency amounts remain in the load file."
+                        >
+                          <div className="s-table-wrap">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Record</th>
+                                  <th>Currency pair</th>
+                                  <th>Source amount</th>
+                                  <th>Rate</th>
+                                  <th>Estimate</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {run.fxPreview.map((r, i) => (
+                                  <tr key={i}>
+                                    <td>{r.record_id}</td>
+                                    <td>
+                                      {r.from_currency} / {r.to_currency}
+                                    </td>
+                                    <td className="s-money">
+                                      {r.source_amount}
+                                    </td>
+                                    <td className="s-money">{r.rate}</td>
+                                    <td className="s-money">{r.estimate}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </Panel>
+                      )}
+                    </>
+                  ) : (
+                    <Empty>
+                      Run validation after saving configuration and uploading
+                      evidence.
+                    </Empty>
+                  )}
+                </>
+              )}
+              {page === "corrections" && (
+                <>
+                  <Panel
+                    title="Correction review queue"
+                    sub="All changes require a different approver. Applying a change preserves the original and makes the previous validation stale."
+                  >
+                    {!state.proposals.length ? (
+                      <Empty>
+                        No proposals yet. Run validation to identify supported
+                        fixes.
+                      </Empty>
+                    ) : (
+                      [...state.proposals].reverse().map((p) => (
+                        <div className="s-proposal" key={p.id}>
+                          <div className="s-row">
+                            <div>
+                              <strong>
+                                {p.financial
+                                  ? "User-proposed correction"
+                                  : "Whitespace correction"}
+                              </strong>
+                              <small>
+                                Proposed by {p.by} · {time(p.at)}
+                              </small>
+                            </div>
+                            <Badge
+                              value={
+                                p.approvedBy === "WITHDRAWN"
+                                  ? "Withdrawn"
+                                  : p.approvedBy
+                                    ? "Approved"
+                                    : "Pending review"
+                              }
+                            />
+                          </div>
+                          <p>{p.reason}</p>
+                          <div className="s-table-wrap">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Location</th>
+                                  <th>Original</th>
+                                  <th>Proposed</th>
+                                  <th>Reason</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {p.changes.map((ch, i) => (
+                                  <tr key={i}>
+                                    <td>
+                                      {
+                                        state.files.find(
+                                          (f) => f.id === ch.fileId,
+                                        )?.name
+                                      }
+                                      <small>
+                                        Line {ch.line} · {ch.field}
+                                      </small>
+                                    </td>
+                                    <td>
+                                      <code>{JSON.stringify(ch.before)}</code>
+                                    </td>
+                                    <td>
+                                      <code>{JSON.stringify(ch.after)}</code>
+                                    </td>
+                                    <td>{ch.reason}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          {!p.approvedBy && (
+                            <div className="s-actions">
+                              {button(
+                                "Approve and apply",
+                                () =>
+                                  perform(
+                                    "approve_correction",
+                                    { proposalId: p.id },
+                                    "Correction applied to a new file version. Run validation again.",
+                                  ),
+                                !canApprove || p.by === actor?.id,
+                              )}
+                              {p.by === actor?.id &&
+                                button(
+                                  "Withdraw proposal",
+                                  () =>
+                                    perform(
+                                      "reject_correction",
+                                      { proposalId: p.id },
+                                      "Proposal withdrawn; history preserved.",
+                                    ),
+                                  !canPrepare,
+                                  true,
+                                )}
+                            </div>
+                          )}
+                          {p.approvedBy && (
+                            <small>
+                              Decision: {p.approvedBy} · {time(p.approvedAt!)}
+                            </small>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </Panel>
+                  <Panel
+                    title="Propose a documented correction"
+                    sub="Use only a value supported by source evidence. Financial changes must still reconcile to independent control totals."
+                  >
+                    <div className="s-form-grid">
+                      <Field label="Active source file">
+                        <select
+                          value={manual.fileId}
+                          onChange={(e) =>
+                            setManual({ ...manual, fileId: e.target.value })
+                          }
+                        >
+                          <option value="">Select file</option>
+                          {state.files
+                            .filter((f) => f.active && f.kind === "source")
+                            .map((f) => (
+                              <option value={f.id} key={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                        </select>
+                      </Field>
+                      <Field label="CSV physical line number">
+                        <input
+                          type="number"
+                          min={2}
+                          value={manual.line}
+                          onChange={(e) =>
+                            setManual({ ...manual, line: e.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field label="Source column name">
+                        <input
+                          value={manual.field}
+                          onChange={(e) =>
+                            setManual({ ...manual, field: e.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field label="Corrected value">
+                        <input
+                          value={manual.after}
+                          onChange={(e) =>
+                            setManual({ ...manual, after: e.target.value })
+                          }
+                        />
+                      </Field>
+                    </div>
+                    <Field label="Reason and source evidence reference">
+                      <textarea
+                        value={manual.reason}
+                        onChange={(e) =>
+                          setManual({ ...manual, reason: e.target.value })
                         }
                       />
+                    </Field>
+                    {button(
+                      "Submit correction for review",
+                      () =>
+                        perform(
+                          "propose_manual",
+                          { ...manual, line: Number(manual.line) },
+                          "Manual correction submitted for independent approval.",
+                        ),
+                      !canPrepare || !manual.fileId,
+                    )}
+                  </Panel>
+                </>
+              )}
+              {page === "releases" && (
+                <>
+                  <Panel
+                    title="Release readiness"
+                    sub="A separate approver creates the final package after every gate is satisfied."
+                    action={
+                      <Badge
+                        value={state.releaseGates.length ? "Blocked" : "Ready"}
+                      />
                     }
-                  />
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Event</th>
-                          <th>Actor</th>
-                          <th>Time</th>
-                          <th>Fingerprint</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {audit.events.map((event) => (
-                          <tr key={event.sequence}>
-                            <td>{event.action}</td>
-                            <td>{event.actor}</td>
-                            <td>{date(event.created)}</td>
-                            <td>
-                              <code>{event.hash.slice(0, 24)}…</code>
-                            </td>
-                          </tr>
+                  >
+                    {state.releaseGates.length ? (
+                      <ul className="s-gates">
+                        {state.releaseGates.map((r) => (
+                          <li key={r}>{r}</li>
                         ))}
-                      </tbody>
-                    </table>
+                      </ul>
+                    ) : (
+                      <div className="s-callout success">
+                        All configured preparation controls passed for the
+                        current evidence. The package can be released for your
+                        qualified integration.
+                      </div>
+                    )}
+                    {button(
+                      "Approve and create release",
+                      () =>
+                        perform(
+                          "release",
+                          {},
+                          "Immutable release created. Download the load CSV and complete evidence package below.",
+                        ),
+                      !canApprove || Boolean(state.releaseGates.length),
+                    )}
+                  </Panel>
+                  <Panel
+                    title="Released packages"
+                    sub="CSV is the load file. ZIP includes original evidence, configuration, checks, corrections and a hash manifest."
+                  >
+                    {!state.releases.length ? (
+                      <Empty>No release has been approved yet.</Empty>
+                    ) : (
+                      [...state.releases].reverse().map((r) => (
+                        <div className="s-release" key={r.id}>
+                          <div>
+                            <h3>Release {short(r.id)}</h3>
+                            <p>
+                              {time(r.at)} · approved by {r.by}
+                            </p>
+                            <small>
+                              Input SHA {r.inputHash} · {r.artifactNames.length}{" "}
+                              artifacts
+                            </small>
+                          </div>
+                          <div className="s-actions">
+                            <a
+                              className="s-button"
+                              href={"/api/studio/release/" + r.id + "/csv"}
+                            >
+                              <ArrowDownToLine size={16} />
+                              Load CSV
+                            </a>
+                            <a
+                              className="s-button secondary"
+                              href={"/api/studio/release/" + r.id + "/zip"}
+                            >
+                              Evidence ZIP
+                            </a>
+                          </div>
+                          <details>
+                            <summary>Release manifest</summary>
+                            <pre>{JSON.stringify(r.manifest, null, 2)}</pre>
+                          </details>
+                        </div>
+                      ))
+                    )}
+                  </Panel>
+                  <div className="s-callout">
+                    Load through the exact Data Exchange integration used in
+                    qualification. Run Oracle translation, elimination and
+                    consolidation there. Return the resulting cells to the
+                    verification page; a release is not an Oracle success
+                    certificate.
                   </div>
-                </section>
+                </>
+              )}
+              {page === "verification" && (
+                <>
+                  <Panel
+                    title="Verify returned FCCS data"
+                    sub="Upload returned files using the exact output headers and complete dimension scope. Missing and extra cells fail; duplicate cells block."
+                  >
+                    <Field label="Release to compare">
+                      <select
+                        value={releaseId}
+                        onChange={(e) => setReleaseId(e.target.value)}
+                      >
+                        <option value="">Choose release</option>
+                        {state.releases.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {short(r.id)} · {time(r.at)}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <div className="s-two">
+                      <div className="s-subpanel">
+                        <h3>Loaded input</h3>
+                        <p>
+                          Export the entity-input cells from FCCS and upload as
+                          “FCCS returned input cells”. Compare with the approved
+                          load file.
+                        </p>
+                        {button(
+                          "Verify loaded input",
+                          () =>
+                            perform(
+                              "verify",
+                              { releaseId, kind: "loaded" },
+                              "Returned input comparison completed.",
+                            ),
+                          !canPrepare || !releaseId,
+                        )}
+                      </div>
+                      <div className="s-subpanel">
+                        <h3>Consolidated result</h3>
+                        <p>
+                          Upload independently calculated expected results and
+                          the actual FCCS consolidated results. A different
+                          person must approve the expectation.
+                        </p>
+                        <Field label="Expected result approval reference">
+                          <input
+                            value={expectedRef}
+                            onChange={(e) => setExpectedRef(e.target.value)}
+                          />
+                        </Field>
+                        <div className="s-actions">
+                          {button(
+                            "Approve expected results",
+                            () =>
+                              perform(
+                                "approve_expected",
+                                { reference: expectedRef },
+                                "Expected result evidence approved.",
+                              ),
+                            !canApprove,
+                            true,
+                          )}
+                          {button(
+                            "Verify consolidated results",
+                            () =>
+                              perform(
+                                "verify",
+                                { releaseId, kind: "consolidated" },
+                                "Consolidated cell comparison completed.",
+                              ),
+                            !canPrepare || !releaseId,
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </Panel>
+                  {!state.verifications.length ? (
+                    <Empty>No returned FCCS results have been verified.</Empty>
+                  ) : (
+                    [...state.verifications].reverse().map((v) => (
+                      <Panel
+                        key={v.id}
+                        title={
+                          v.kind === "loaded"
+                            ? "Loaded input comparison"
+                            : "Consolidated result comparison"
+                        }
+                        sub={time(v.at) + " · release " + short(v.releaseId)}
+                        action={
+                          <div className="s-actions">
+                            <Badge value={v.status} />
+                            <a href={"/api/studio/verification/" + v.id}>
+                              Full report
+                            </a>
+                          </div>
+                        }
+                      >
+                        <Findings items={v.findings} />
+                      </Panel>
+                    ))
+                  )}
+                </>
+              )}
+              {page === "audit" && (
+                <Panel
+                  title="Validation history"
+                  sub="Every saved run keeps its period scope, exact findings and original record lineage."
+                >
+                  {!state.runs.length ? (
+                    <Empty>No validation runs yet.</Empty>
+                  ) : (
+                    <div className="s-table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Run / time</th>
+                            <th>Scope</th>
+                            <th>Result</th>
+                            <th>Report</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[...state.runs].reverse().map((r) => (
+                            <tr key={r.id}>
+                              <td>
+                                {short(r.id)}
+                                <small>{time(r.at)}</small>
+                              </td>
+                              <td>
+                                {r.scope
+                                  ? [
+                                      r.scope.scenario,
+                                      r.scope.year,
+                                      r.scope.period,
+                                    ].join(" / ")
+                                  : "Earlier run"}
+                                <small>{r.scope?.entities.join(", ")}</small>
+                              </td>
+                              <td>
+                                <Badge value={r.status} />
+                                <small>
+                                  {r.counts.PASS} pass · {r.counts.FAIL} fail ·{" "}
+                                  {r.counts.BLOCKED} blocked
+                                </small>
+                              </td>
+                              <td>
+                                <a href={"/api/studio/run/" + r.id}>
+                                  Download full evidence
+                                </a>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Panel>
+              )}
+              {page === "audit" && (
+                <Panel
+                  title="Evidence chain"
+                  sub={
+                    storage +
+                    " · revision " +
+                    state.revision +
+                    " · hash-chain integrity " +
+                    (auditValid ? "valid" : "FAILED")
+                  }
+                  action={
+                    <a className="s-button secondary" href="/api/studio/audit">
+                      Download audit JSON
+                    </a>
+                  }
+                >
+                  {!state.audit.length ? (
+                    <Empty>No saved actions yet.</Empty>
+                  ) : (
+                    <div className="s-table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Sequence / time</th>
+                            <th>Actor</th>
+                            <th>Action</th>
+                            <th>Evidence</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[...state.audit].reverse().map((e) => (
+                            <tr key={e.seq}>
+                              <td>
+                                <strong>#{e.seq}</strong>
+                                <small>{time(e.at)}</small>
+                              </td>
+                              <td>{e.actor}</td>
+                              <td>{e.action.replaceAll("_", " ")}</td>
+                              <td>
+                                <code>SHA {short(e.hash)}</code>
+                                <details>
+                                  <summary>Event details</summary>
+                                  <pre>{JSON.stringify(e.detail, null, 2)}</pre>
+                                </details>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Panel>
+              )}
+              {page === "guide" && (
+                <>
+                  <Panel title="Run your first synthetic close">
+                    <ol className="s-steps">
+                      <li>
+                        <strong>Load the example.</strong> On Close overview,
+                        select Load synthetic example while signed in as Demo
+                        preparer. The source contains one intentional whitespace
+                        error.
+                      </li>
+                      <li>
+                        <strong>Qualify the configuration.</strong> In
+                        Application setup, enter “Synthetic sample qualification
+                        only” as the reference, then Qualify output format.
+                        Switch to Demo approver and approve the configuration.
+                      </li>
+                      <li>
+                        <strong>Find the error.</strong> Switch to Demo preparer
+                        and Run validation. Inspect the source line and the
+                        blocked coverage. Select Propose automatic corrections.
+                      </li>
+                      <li>
+                        <strong>Approve the correction.</strong> Switch to Demo
+                        approver, open Review corrections, and Approve and
+                        apply. Switch back to preparer and run validation again.
+                      </li>
+                      <li>
+                        <strong>Create a release.</strong> Switch to Demo
+                        approver and open Release files. All gates should now
+                        pass. Approve and create release, then download the CSV
+                        and ZIP.
+                      </li>
+                      <li>
+                        <strong>Prove cent-level detection.</strong> Download
+                        Sample files. As preparer, upload returned-match.csv as
+                        FCCS returned input cells and verify the release. Repeat
+                        with returned-cent-error.csv: the comparison must fail
+                        by exactly 0.01.
+                      </li>
+                    </ol>
+                  </Panel>
+                  <Panel title="What you need for real data">
+                    <ul className="s-steps">
+                      <li>
+                        Application dimensions and exact member lists, entity
+                        base currencies, input POVs and any custom dimensions.
+                      </li>
+                      <li>
+                        Approved source-to-FCCS member mappings, column
+                        mappings, sign conventions, and integration output
+                        headers / delimiter / load behavior.
+                      </li>
+                      <li>
+                        Period source records with stable source_id and
+                        record_id; journal_id when journal checking is enabled.
+                      </li>
+                      <li>
+                        Independent row counts, signed totals and absolute
+                        totals by source/entity/currency. Include every expected
+                        source and entity.
+                      </li>
+                      <li>
+                        Approved period rates by scenario/year/period/currency
+                        pair/rate type, and reciprocal account pairs for
+                        intercompany matching.
+                      </li>
+                      <li>
+                        An approved historical source file and its accepted
+                        target, plus the Oracle job reference. Custom rules need
+                        passing and failing examples.
+                      </li>
+                      <li>
+                        After Oracle processing: actual returned input and
+                        consolidated cells, and independently approved expected
+                        consolidated results.
+                      </li>
+                    </ul>
+                  </Panel>
+                  <Panel title="How the checks work">
+                    <p>
+                      All financial amounts use exact base-10 arithmetic. There
+                      is no tolerance that conceals a one-cent difference. Rate
+                      preview rounding is explicit and never changes the input
+                      load file.
+                    </p>
+                    <p>
+                      Automatic proposals cover unambiguous whitespace removal.
+                      The app does not invent rates, balancing entries,
+                      intercompany partners, ownership or financial amounts. You
+                      can propose a documented value, have it independently
+                      approved, and validate the new version.
+                    </p>
+                    <p>
+                      Passing preparation checks proves those defined controls
+                      passed for the saved evidence. Oracle-specific
+                      calculations, valid intersections, locked periods,
+                      security, historical rates, CTA, ownership and custom
+                      consolidation rules require actual application information
+                      and returned results. Record unsupported required controls
+                      to block release.
+                    </p>
+                  </Panel>
+                  <Panel title="Hosting and privacy">
+                    <p>
+                      This build runs in one Node.js application. Docker, Python
+                      and Oracle connectivity are not required. Use the included
+                      Hostinger guide to select apps/web as the repository root.
+                    </p>
+                    <p>
+                      Demo mode isolates browser workspaces but allows role
+                      switching and can use temporary disk storage. It is for
+                      synthetic data. Production requires HTTPS, PostgreSQL, a
+                      session secret and separate user accounts. This is an
+                      organisation workspace: authorized users can view its
+                      evidence. Do not use it to mix mutually restricted
+                      entities or clients.
+                    </p>
+                    <p>
+                      Back up the database and restrict hosting administrator
+                      access. The workbench stores files you upload; lack of
+                      Oracle connectivity does not mean data stays on your own
+                      computer.
+                    </p>
+                  </Panel>
+                </>
               )}
             </>
           )}
-          <footer className="page-footer">
-            <span>FCCS Validation & Audit Agent</span>
-            <span>Exact decimals · Source lineage · Attributable review</span>
+          <footer className="s-footer">
+            <span>FCCS File Workbench · exact decimal controls</span>
+            <span>
+              Prepare → approve → load in Oracle → verify returned results
+            </span>
           </footer>
         </main>
       </div>
-
-      {detail && (
-        <div className="modal-backdrop" onClick={() => setDetail(null)}>
-          <section
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Financial control evidence"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              className="close-modal icon-button"
-              aria-label="Close evidence"
-              onClick={() => setDetail(null)}
-            >
-              <X />
-            </button>
-            <div className="eyebrow">CONTROL EVIDENCE</div>
-            <h2>{detail.rule}</h2>
-            <Badge value={detail.status} />
-            <p>{detail.explanation}</p>
-            <div className="amount-grid">
-              <div>
-                <span>Source / expected</span>
-                <strong>{amount(detail.expected)}</strong>
-              </div>
-              <div>
-                <span>FCCS / actual</span>
-                <strong>{amount(detail.actual)}</strong>
-              </div>
-              <div>
-                <span>Exact difference</span>
-                <strong className={detail.status === "FAIL" ? "negative" : ""}>
-                  {amount(detail.variance)}
-                </strong>
-              </div>
-            </div>
-            <h3>Complete point of view</h3>
-            <dl className="pov-grid">
-              {Object.entries(detail.pov).map(([key, value]) => (
-                <div key={key}>
-                  <dt>{key.replaceAll("_", " ")}</dt>
-                  <dd>
-                    {typeof value === "object" ? JSON.stringify(value) : value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <h3>Source lineage</h3>
-            {detail.lineage.map((ref, i) => (
-              <div className="lineage" key={`${ref.record_id}-${i}`}>
-                <strong>{ref.record_id}</strong>
-                <span>Original line {ref.line}</span>
-                <code className="hash">{ref.sha256}</code>
-                <a
-                  className="text-button"
-                  href={`/api/batches/${ref.batch_id}/evidence`}
-                >
-                  Download original evidence <ArrowDownToLine size={14} />
-                </a>
-              </div>
-            ))}
-            {!detail.lineage.length && (
-              <p>
-                Scope-level control. Inspect the source manifests and policy.
-              </p>
-            )}
-            <h3>Calculation parameters</h3>
-            <pre>{JSON.stringify(detail.parameters, null, 2)}</pre>
-            <small>Rule version {detail.rule_version}</small>
-          </section>
-        </div>
-      )}
-
-      {caseDetail && (
-        <div className="modal-backdrop" onClick={() => setCaseDetail(null)}>
-          <section
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Review exception"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              className="close-modal icon-button"
-              aria-label="Close review"
-              onClick={() => setCaseDetail(null)}
-            >
-              <X />
-            </button>
-            <div className="eyebrow">EXCEPTION REVIEW</div>
-            <h2>{caseDetail.check.rule}</h2>
-            <p>{caseDetail.check.explanation}</p>
-            <div className="review-amount">
-              <strong>{amount(caseDetail.check.variance)}</strong>
-              <span>
-                {member(caseDetail.check.pov, "currency")} ·{" "}
-                {member(caseDetail.check.pov, "entity")}
-              </span>
-              <Badge value={caseDetail.state} />
-            </div>
-            <button
-              className="text-button"
-              onClick={() => {
-                setDetail(caseDetail.check);
-                setCaseDetail(null);
-              }}
-            >
-              Inspect original evidence <ArrowRight size={15} />
-            </button>
-            <form
-              className="padded-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const data = new FormData(event.currentTarget);
-                action(async () => {
-                  await api(
-                    `/exceptions/${caseDetail.id}`,
-                    {
-                      method: "PATCH",
-                      body: JSON.stringify({
-                        owner: data.get("owner"),
-                        state: data.get("state"),
-                        comment: data.get("comment"),
-                        version: caseDetail.version,
-                        evidence_run_id: data.get("evidence") || null,
-                      }),
-                    },
-                    csrf,
-                  );
-                  setCaseDetail(null);
-                }, "Review recorded in the audit trail");
-              }}
-            >
-              <label>
-                Assigned owner
-                <select name="owner" defaultValue={caseDetail.owner || user.id}>
-                  {users
-                    .filter((person) =>
-                      ["analyst", "reviewer", "finance_approver"].includes(
-                        person.role,
-                      ),
-                    )
-                    .map((person) => (
-                      <option key={person.id} value={person.id}>
-                        {person.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                Review state
-                <select
-                  name="state"
-                  defaultValue={
-                    caseDetail.state === "NEW"
-                      ? "ASSIGNED"
-                      : caseDetail.state === "ASSIGNED"
-                        ? "IN_REVIEW"
-                        : caseDetail.state
-                  }
-                >
-                  {["ASSIGNED", "IN_REVIEW", "RESOLVED", "ACCEPTED_RISK"].map(
-                    (value) => (
-                      <option key={value}>{value}</option>
-                    ),
-                  )}
-                </select>
-              </label>
-              <label>
-                Review note
-                <textarea
-                  name="comment"
-                  rows={3}
-                  required
-                  minLength={3}
-                  placeholder="Record the investigation, evidence and next action"
-                />
-              </label>
-              <label>
-                Replacement evidence for resolution
-                <select name="evidence">
-                  <option value="">Choose a passing replacement run</option>
-                  {runs
-                    .filter((run) => run.state === "PASS")
-                    .map((run) => (
-                      <option key={run.id} value={run.id}>
-                        {run.id.slice(0, 12)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <button
-                className="primary"
-                disabled={
-                  busy ||
-                  !["analyst", "reviewer", "finance_approver"].includes(
-                    user.role,
-                  )
-                }
-              >
-                Save review
-              </button>
-            </form>
-            <h3>Review history</h3>
-            {caseHistory.length ? (
-              caseHistory.map((event, i) => (
-                <div className="history-note" key={i}>
-                  <strong>
-                    {event.actor} · {event.payload.to}
-                  </strong>
-                  <small>{date(event.created)}</small>
-                  <p>{event.payload.comment}</p>
-                </div>
-              ))
-            ) : (
-              <p>No review actions yet.</p>
-            )}
-          </section>
-        </div>
-      )}
     </div>
   );
 }
