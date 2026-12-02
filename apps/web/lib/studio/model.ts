@@ -89,6 +89,13 @@ export type Workspace = {
   verifications: Verification[];
   expectedApprovals: Record<string, { by: string; reference: string }>;
   audit: AuditEvent[];
+  automation?: {
+    enabled: true;
+    at: string;
+    status: "PASS" | "FAIL" | "BLOCKED";
+    message: string;
+    runId?: string;
+  };
 };
 export function emptyWorkspace(): Workspace {
   return {

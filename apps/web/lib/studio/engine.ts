@@ -12,7 +12,7 @@ import type {
   Scope,
   Validation,
 } from "./schema.ts";
-export const ENGINE_VERSION = "file-workbench-1.0.0";
+export const ENGINE_VERSION = "file-workbench-1.1.0";
 export function stable(value: unknown): string {
   if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
   if (value !== null && typeof value === "object")
@@ -132,6 +132,12 @@ export function prepare(
       ]) {
         const column = profile.sourceColumns[d] || d;
         let value = raw[column] ?? profile.defaults[d] ?? "";
+        if (/[\u0000-\u001f\u007f]/.test(value))
+          issue(
+            column,
+            "Control characters are not allowed in dimensions, identifiers or amounts.",
+            value,
+          );
         if (value !== value.trim()) {
           issue(column, "Whitespace requires an approved correction.", value);
           corrections.push({

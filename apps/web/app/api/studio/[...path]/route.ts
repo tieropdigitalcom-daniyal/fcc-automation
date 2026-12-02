@@ -18,6 +18,8 @@ import {
   verifyAudit,
 } from "../../../../lib/studio/store.ts";
 import { sampleFiles, sampleProfile } from "../../../../lib/studio/samples.ts";
+import { inspectSources } from "../../../../lib/studio/intake.ts";
+import { ENGINE_VERSION } from "../../../../lib/studio/engine.ts";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -86,7 +88,7 @@ export async function GET(request: NextRequest, context: Context) {
       return json({
         status: "ok",
         mode: production() ? "production" : "demo",
-        engine: "file-workbench-1.0.0",
+        engine: ENGINE_VERSION,
         storage: usingDatabase() ? "postgresql" : "local-demo",
       });
     if (path === "templates")
@@ -123,7 +125,23 @@ export async function GET(request: NextRequest, context: Context) {
         storage: usingDatabase() ? "PostgreSQL" : "Local demonstration files",
         auditValid: verifyAudit(state.audit),
       });
-    else if (path.startsWith("file/")) {
+    else if (path === "inspection") {
+      const config = state.configs.find((c) => c.id === state.activeConfigId);
+      response = download(
+        JSON.stringify(
+          {
+            engine: ENGINE_VERSION,
+            scope:
+              "File inspection only. Application checks and Oracle job results are separate.",
+            ...inspectSources(state.files, config?.profile),
+          },
+          null,
+          2,
+        ),
+        "fccs-file-inspection.json",
+        "application/json",
+      );
+    } else if (path.startsWith("file/")) {
       const file = state.files.find((f) => f.id === path.slice(5));
       if (!file) throw new AppError("File not found", 404);
       response = download(file.content, file.name, "text/csv; charset=utf-8");

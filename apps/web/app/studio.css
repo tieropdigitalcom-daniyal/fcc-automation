@@ -10,6 +10,15 @@
   font-size: 16px;
   line-height: 1.55;
 }
+.s-auto-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.s-auto-steps > div { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; border: 1px solid var(--s-line); border-radius: 12px; background: #fff; }
+.s-auto-upload { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(240px, 2fr); align-items: center; gap: 20px; margin: 20px 0; }
+.s-auto-details { margin: 20px 0 4px; }
+.s-auto-details summary { cursor: pointer; font-weight: 600; }
+.s-auto-details li { margin: 10px 0; }
+.s-file-input { display: block; max-width: 220px; }
+@media (max-width: 1100px) { .s-auto-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .s-auto-steps, .s-auto-upload { grid-template-columns: minmax(0, 1fr); } }
 .s-app *,
 .s-login * {
   box-sizing: border-box;

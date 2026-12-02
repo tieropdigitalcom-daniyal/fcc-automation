@@ -27,8 +27,10 @@ import type { Actor } from "../lib/studio/model";
 import type { Finding, Profile, Rule, Scope } from "../lib/studio/schema";
 import { profileSchema } from "../lib/studio/schema";
 import type { publicState } from "../lib/studio/service";
+import AutomaticView from "./automatic-view";
 type State = ReturnType<typeof publicState>;
 type Page =
+  | "automatic"
   | "overview"
   | "application"
   | "files"
@@ -40,10 +42,11 @@ type Page =
   | "audit"
   | "guide";
 const navigation = [
+  { id: "automatic", title: "Automatic validation", icon: FileCheck2 },
   { id: "overview", title: "Close overview", icon: LayoutDashboard },
   { id: "application", title: "Application setup", icon: Settings2 },
   { id: "files", title: "Files & period", icon: Files },
-  { id: "rules", title: "Validation rules", icon: SlidersHorizontal },
+  { id: "rules", title: "Optional custom rules", icon: SlidersHorizontal },
   { id: "validation", title: "Run validation", icon: ListChecks },
   { id: "corrections", title: "Review corrections", icon: WandSparkles },
   { id: "releases", title: "Release files", icon: FolderArchive },
@@ -77,6 +80,7 @@ const fileKinds = [
   ["returned_result", "FCCS consolidated results"],
 ];
 const descriptions: Record<Page, string> = {
+  automatic: "Upload files, review automatic checks, and download an approved load file for FCCS Data Exchange.",
   overview:
     "Prepare a complete period, resolve exceptions, and release evidence you can trace.",
   application:
@@ -421,7 +425,7 @@ export default function Workbench({ section }: { section: string }) {
     window.history.replaceState(
       null,
       "",
-      next === "overview" ? "/" : "/" + next,
+      next === "automatic" ? "/" : "/" + next,
     );
   }
   function edit(update: Partial<Profile>) {
@@ -1158,6 +1162,7 @@ export default function Workbench({ section }: { section: string }) {
             </Panel>
           ) : (
             <>
+              {page === "automatic" && <AutomaticView state={state} busy={busy} canPrepare={Boolean(canPrepare)} canApprove={Boolean(canApprove)} perform={perform} navigate={go} findings={(items) => <Findings items={items} />} error={setError} />}
               {page === "overview" && (
                 <>
                   <div className="s-hero">

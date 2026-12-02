@@ -25,17 +25,17 @@ This is one Next.js application with its own Node API. Docker and a separate Pyt
 
 Use the Next.js server preset, not static HTML hosting. The app listens on Hostinger's `PORT` and `0.0.0.0`; do not hardcode a custom hosting port. No separate Python service is required. Hostinger documents root-directory selection for monorepos and Node 24 support: [monorepo settings](https://www.hostinger.com/support/how-to-deploy-monorepos-with-npm-yarn-or-pnpm-on-hostinger/), [Node web app setup](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/).
 
-## 2. Push the prepared commit and deploy a synthetic demo
+## 2. Push the prepared commit and deploy the production app
 
-In the dashboard's **Environment variables**, add the following and choose **Apply changes**:
+Your real application uses the production environment in section 3 below. If PostgreSQL and user accounts are already configured, keep those private values and check that this deployment uses them. In particular, replace `FCCS_MODE=demo` with `FCCS_MODE=production`, then choose **Apply changes** and redeploy:
 
 ```text
-FCCS_MODE=demo
+FCCS_MODE=production
 FCCS_PUBLIC_ORIGIN=https://modular-lawngreen-bison-68.hostingersite.com
 NEXT_TELEMETRY_DISABLED=1
 ```
 
-For this synthetic demo, leave `FCCS_DATABASE_URL` unset. Remove the obsolete `API_ORIGIN` entry; this build no longer forwards API requests to Python. Old `/api/automation/run` and simulated endpoints intentionally return 410. Never use demo mode for your real finance uploads.
+The database URL, session secret, workspace ID and production user JSON in section 3 must also be present. Remove the obsolete `API_ORIGIN` entry; this build no longer forwards API requests to Python. Old simulated endpoints intentionally return 410. A production Next.js server now defaults to production mode when `FCCS_MODE` is absent; demo mode requires an explicit `FCCS_MODE=demo`. Do not use demo mode for real finance uploads.
 
 `FCCS_PUBLIC_ORIGIN` must be the address users actually open, with no path or trailing slash. If you later connect a custom domain, change this value to its HTTPS origin as well. This applies to demo uploads too because Hostinger serves the app behind a proxy.
 
@@ -54,7 +54,7 @@ If automatic deployment is off, choose **Redeploy** after the push. Check both t
 
 The ZIP is a separate source delivery copy and has no Git history. Do not replace the `.git` folder or initialize a second repository. Local `.env` variants, private keys, `.fccs-data`, runtime evidence, caches, dependencies and `.next` are excluded from the prepared release. Sample CSVs and synthetic evidence are included intentionally.
 
-Wait for Hostinger's deployment to succeed. Open the site and check that its navigation says **Application setup**, **Files & period**, and **Verify FCCS results**. Open [the health endpoint](https://modular-lawngreen-bison-68.hostingersite.com/api/studio/health); it should report `status: ok`, engine `file-workbench-1.0.0`, and mode `demo`. Follow the synthetic walkthrough in `FILE_WORKBENCH_GUIDE.md`, including the deliberately wrong return file. If old content remains, verify the deployed commit and root directory, then hard-refresh the browser. Auto-deployment troubleshooting is covered in [Hostinger's GitHub connection instructions](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/).
+Wait for Hostinger's deployment to succeed. Open [the health endpoint](https://modular-lawngreen-bison-68.hostingersite.com/api/studio/health); it should report `status: ok`, engine `file-workbench-1.1.0`, mode `production` and storage `postgresql`. An anonymous browser must see a sign-in screen. After sign-in the home page must say **Automatic validation**, with no demo identity selector. Use [AUTOMATIC_VALIDATION_GUIDE.md](AUTOMATIC_VALIDATION_GUIDE.md) for the upload-to-return workflow. If old content remains, verify the deployed commit and root directory, then hard-refresh the browser. Auto-deployment troubleshooting is covered in [Hostinger's GitHub connection instructions](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/).
 
 ## 3. Enable durable production storage
 

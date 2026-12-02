@@ -1,8 +1,56 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { sampleFiles } from "../lib/studio/samples";
+import { sampleFiles, sampleProfile } from "../lib/studio/samples";
 import { createHash } from 'node:crypto';
 const fixtures = sampleFiles();
+
+test("upload-first screen checks real rows before setup, preserves cents and stays usable on mobile", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Automatic validation", exact: true })).toBeVisible();
+  await page.getByLabel("Upload and validate CSV files").setInputFiles({ name: "source.csv", mimeType: "text/csv", buffer: Buffer.from(fixtures["source.csv"].replace("1000.00", "1000.01")) });
+  await expect(page.getByText("Files saved and checked automatically. Review the results below.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "0.01", exact: true })).toBeVisible();
+  await expect(page.getByText("Application configuration is missing.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Load CSV", exact: true })).toHaveCount(0);
+  await page.getByLabel("Import application profile", { exact: true }).setInputFiles({ name: "profile.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(sampleProfile())) });
+  await expect(page.getByText("Application profile imported as a new version. Qualify and approve it once before releasing files.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Application validation report", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
+  await page.screenshot({ path: "../../reports/automatic-mobile.png", fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+test("automatic upload, correction recheck, release and returned-cell comparison work without a rule-building step", async ({ page }) => {
+  await page.goto("/overview");
+  await action(page, "Load synthetic example");
+  await nav(page, "Application setup");
+  await page.getByLabel("Accepted Oracle job / integration / approval reference").fill("Synthetic test qualification only");
+  await action(page, "Qualify output format");
+  await role(page, "approver");
+  await action(page, "Approve configuration");
+  await role(page, "preparer");
+  await nav(page, "Automatic validation");
+  await action(page, "Check current files");
+  await action(page, "Propose safe corrections");
+  await role(page, "approver");
+  await page.getByRole("button", { name: "Review pending corrections", exact: true }).click();
+  await action(page, "Approve and apply");
+  await nav(page, "Automatic validation");
+  await expect(page.getByRole("button", { name: "Approve and create release", exact: true })).toBeEnabled();
+  await action(page, "Approve and create release");
+  await expect(page.getByRole("link", { name: "Load CSV", exact: true })).toBeVisible();
+  await role(page, "preparer");
+  await page.getByLabel("Upload FCCS return and compare").setInputFiles({ name: "returned.csv", mimeType: "text/csv", buffer: Buffer.from(fixtures["returned-cent-error.csv"]) });
+  await expect(page.getByText("FCCS return file compared against the selected release, cell by cell.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Δ 0.01", { exact: true })).toBeVisible();
+  const snapshot = await (await page.request.get("/api/studio/state")).json();
+  expect(snapshot.state.verifications.at(-1).status).toBe("FAIL");
+  expect(snapshot.state.configs[0].profile.rules).toEqual([]);
+  await page.screenshot({ path: "../../reports/automatic-desktop.png", fullPage: true });
+});
 test('source upload rejects invalid UTF-8 and retains BOM bytes in the evidence hash', async ({ page }) => {
   await page.goto('/files');
   await page.getByLabel('Upload CSV files').setInputFiles({ name: 'invalid.csv', mimeType: 'text/csv', buffer: Buffer.from([255]) });
@@ -42,7 +90,7 @@ test("complete browser workflow: real errors, correction approval, release and o
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("/");
+  await page.goto("/overview");
   await expect(
     page.getByRole("heading", { name: "Close overview", exact: true }),
   ).toBeVisible();
@@ -154,9 +202,9 @@ test("HTTP rejects cross-origin writes, absent CSRF and retired simulated routes
 test("custom rule builder and positive/negative evidence work in the browser", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/overview");
   await action(page, "Load synthetic example");
-  await nav(page, "Validation rules");
+  await nav(page, "Optional custom rules");
   await page.getByLabel("Rule ID", { exact: true }).fill("cash-equity");
   await page
     .getByLabel("Rule name", { exact: true })
@@ -202,7 +250,7 @@ test("mobile layout keeps navigation, files and guide reachable without page ove
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/overview");
   await expect(
     page.getByRole("button", { name: "Load synthetic example" }),
   ).toBeVisible();

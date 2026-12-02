@@ -4,8 +4,8 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID, scryptSync } from "node:crypto";
-import { act, gates } from "../lib/studio/service.ts";
-import { closeStore, readWorkspace, verifyAudit } from "../lib/studio/store.ts";
+import { act, gates, publicState } from "../lib/studio/service.ts";
+import { closeStore, production, readWorkspace, verifyAudit } from "../lib/studio/store.ts";
 import {
   encodeSession,
   login,
@@ -62,6 +62,84 @@ async function releaseReady() {
   await t.action(preparer, "validate");
   return t;
 }
+test("a deployed server cannot silently default to demo mode", () => {
+  const environment: Record<string, string | undefined> = process.env;
+  const mode = environment.FCCS_MODE, env = environment.NODE_ENV;
+  try {
+    delete process.env.FCCS_MODE;
+    environment.NODE_ENV = "production";
+    assert.equal(production(), true);
+    process.env.FCCS_MODE = "demo";
+    assert.equal(production(), false);
+  } finally {
+    if (mode === undefined) delete process.env.FCCS_MODE; else process.env.FCCS_MODE = mode;
+    if (env === undefined) delete environment.NODE_ENV; else environment.NODE_ENV = env;
+  }
+});
+
+test("upload-first workflow checks files without configuration but cannot release them", async () => {
+  const workspace = "intake-" + randomUUID();
+  const outcome = await act(workspace, preparer, "automate", { files: [{ kind: "source", name: "input.csv", content: fixtures["source.csv"] }] }, 0);
+  assert.equal(publicState(outcome.state).inspection.status, "PASS");
+  assert.equal(outcome.state.automation?.status, "BLOCKED");
+  assert.equal(outcome.state.runs.length, 0);
+  assert.equal(outcome.state.configs.length, 0);
+  assert.equal(outcome.state.files[0].content, fixtures["source.csv"]);
+  await assert.rejects(() => act(workspace, approver, "release", {}, outcome.state.revision), /configuration is missing/);
+});
+
+test("automatic flow reruns after approved correction and compares uploaded Oracle return to the selected release", async () => {
+  const t = await setup();
+  await t.action(preparer, "qualify", { reference: "Synthetic test qualification only" });
+  await t.action(approver, "approve_config");
+  await t.action(preparer, "automate");
+  assert.notEqual(t.state.automation?.status, "PASS");
+  assert.equal(t.state.configs[0].profile.rules.length, 0);
+  assert.equal(t.state.runs.length, 1);
+  await t.action(preparer, "automate");
+  assert.equal(t.state.runs.length, 1, "unchanged inputs reuse the validation");
+  await t.action(preparer, "propose_trim");
+  await t.action(approver, "approve_correction", { proposalId: t.state.proposals[0].id });
+  assert.equal(t.state.automation?.status, "PASS");
+  assert.equal(t.state.runs.length, 2);
+  assert.deepEqual(gates(t.state), []);
+  await t.action(approver, "release");
+  await t.action(preparer, "verify_upload", { releaseId: t.state.releases[0].id, kind: "loaded", name: "oracle.csv", content: fixtures["returned-match.csv"] });
+  assert.equal(t.state.verifications.at(-1)!.status, "PASS");
+  await t.action(preparer, "verify_upload", { releaseId: t.state.releases[0].id, kind: "loaded", name: "oracle.csv", content: fixtures["returned-cent-error.csv"] });
+  assert.equal(t.state.verifications.at(-1)!.status, "FAIL");
+  assert(t.state.verifications.at(-1)!.findings.some((f) => f.difference === "0.01"));
+  assert(verifyAudit(t.state.audit));
+});
+
+test("automatic scope never drops an expected entity just because it is missing from uploaded source", async () => {
+  const t = await setup();
+  const source = fixtures["source.csv"].split("\r\n").filter((line, i) => i === 0 || !line.startsWith("ERP_US02,")).join("\r\n");
+  await t.action(preparer, "automate", { files: [{ kind: "source", name: "source-with-error.csv", content: source }] });
+  assert.deepEqual(t.state.scope.entities, ["US01", "US02"]);
+  assert.notEqual(t.state.automation?.status, "PASS");
+  assert(t.state.runs.at(-1)!.findings.some((f) => f.check === "Entity scope" && f.status === "BLOCKED"));
+});
+
+test("multi-period sources are inspected separately and cannot reuse an earlier release-ready validation", async () => {
+  const t = await releaseReady();
+  await t.action(preparer, "automate", { files: [{ kind: "source", name: "december.csv", content: fixtures["source.csv"].replaceAll(",Nov,", ",Dec,").replaceAll("ERP_US", "DEC_US") }] });
+  assert.equal(publicState(t.state).inspection.periods.length, 2);
+  assert.equal(t.state.automation?.status, "BLOCKED");
+  assert.equal(t.state.automation?.runId, undefined);
+  assert(gates(t.state).some((g) => /Multiple periods/.test(g)));
+  await assert.rejects(() => t.action(approver, "release"), /Multiple periods/);
+});
+
+test("automatic batch is atomic and cannot silently replace duplicate names inside one upload", async () => {
+  const t = await setup(), revision = t.state.revision;
+  await assert.rejects(() => t.action(preparer, "automate", { files: [
+    { kind: "source", name: "same.csv", content: fixtures["source.csv"] },
+    { kind: "source", name: "same.csv", content: fixtures["source-with-error.csv"] },
+  ] }), /different source filenames/);
+  assert.equal((await readWorkspace(t.workspace)).revision, revision);
+});
+
 test("complete prepare, independent approve, correct, release and cent verification workflow", async () => {
   const t = await releaseReady();
   assert.deepEqual(gates(t.state), []);

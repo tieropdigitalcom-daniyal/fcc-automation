@@ -19,6 +19,8 @@ import type { Correction, FileEvidence, Finding } from "./schema.ts";
 import { requireRole } from "./auth.ts";
 import { production, transact } from "./store.ts";
 import { sampleFiles, sampleProfile } from "./samples.ts";
+import { inspectSources } from "./intake.ts";
+import { runAutomatically } from "./automatic.ts";
 const text = z
   .string()
   .min(1)
@@ -82,6 +84,8 @@ export function gates(state: Workspace): string[] {
     c = state.configs.find((c) => c.id === state.activeConfigId),
     run = state.runs.at(-1);
   if (!c) return ["Application configuration is missing."];
+  if (state.automation?.enabled && !state.automation.runId)
+    reasons.push(state.automation.message);
   if (!c.approvedBy) reasons.push("Configuration needs independent approval.");
   if (!c.qualification)
     reasons.push(
@@ -118,8 +122,11 @@ export function gates(state: Workspace): string[] {
 }
 export function publicState(state: Workspace) {
   const run = state.runs.at(-1);
+  const config = state.configs.find((c) => c.id === state.activeConfigId);
+  const inspection = inspectSources(state.files, config?.profile);
   return {
     ...state,
+    inspection: { ...inspection, findings: inspection.findings.slice(0, 1000) },
     configs: state.configs.map((c) => ({
       ...c,
       ruleTests: Object.fromEntries(
@@ -171,7 +178,48 @@ export async function act(
   return transact(workspace, actor, action, revision, (state) => {
     let result: unknown = { ok: true };
     const detail: Record<string, unknown> = {};
-    if (action === "save_config") {
+    if (action === "automate") {
+      const incoming = z
+        .array(
+          z
+            .object({
+              kind: z.enum(["source", "coverage", "rates"]),
+              name: z.string().min(1).max(120),
+              content: text,
+            })
+            .strict(),
+        )
+        .max(20)
+        .parse(body.files || []);
+      if (state.files.length + incoming.length > 150)
+        throw new AppError(
+          "This batch exceeds the 150 evidence versions per workspace.",
+        );
+      const names = new Set<string>();
+      for (const file of incoming) {
+        const identity =
+          file.kind === "source"
+            ? file.kind + ":" + file.name.replace(/[^a-zA-Z0-9 ._-]/g, "_")
+            : file.kind;
+        if (names.has(identity))
+          throw new AppError(
+            "A batch must use different source filenames and at most one control totals or rate file.",
+          );
+        names.add(identity);
+      }
+      detail.files = incoming.map((file) => {
+        const saved = evidence(
+          state,
+          actor,
+          file.kind,
+          file.name,
+          file.content,
+        );
+        return { id: saved.id, kind: saved.kind, hash: saved.hash };
+      });
+      runAutomatically(state);
+      detail.automation = state.automation;
+    } else if (action === "save_config") {
       const profile = profileSchema.parse(body.profile);
       if (state.configs.length >= 50)
         throw new AppError("Maximum 50 configuration versions per workspace.");
@@ -567,10 +615,25 @@ export async function act(
       };
       detail.fileId = file.id;
       detail.hash = file.hash;
-    } else if (action === "verify") {
+    } else if (action === "verify" || action === "verify_upload") {
       const release = state.releases.find((r) => r.id === body.releaseId);
       if (!release) throw new AppError("Choose a release to verify.");
       const c = state.configs.find((c) => c.id === release.configId)!;
+      if (action === "verify_upload") {
+        if (body.kind !== "loaded")
+          throw new AppError(
+            "Automatic return upload verifies loaded input cells. Consolidated results require approved expectations.",
+          );
+        const uploaded = evidence(
+          state,
+          actor,
+          "returned",
+          z.string().min(1).max(120).parse(body.name),
+          text.parse(body.content),
+        );
+        detail.fileId = uploaded.id;
+        detail.hash = uploaded.hash;
+      }
       const kind = z.enum(["loaded", "consolidated"]).parse(body.kind),
         actual = oneFile(
           state,
@@ -641,6 +704,19 @@ export async function act(
         evidence(state, actor, kind, filename, files[filename]);
       detail.synthetic = true;
     } else throw new AppError("Unknown action", 404);
+    if (
+      state.automation?.enabled &&
+      [
+        "upload",
+        "deactivate",
+        "save_config",
+        "set_scope",
+        "approve_correction",
+      ].includes(action)
+    ) {
+      runAutomatically(state, action !== "set_scope");
+      detail.automation = state.automation;
+    }
     return { result, detail };
   });
 }

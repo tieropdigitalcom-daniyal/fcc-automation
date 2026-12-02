@@ -8,6 +8,7 @@ New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Install Node.js 24 and reopen the terminal.' }
 if ([int]((& node --version).TrimStart('v').Split('.')[0]) -ne 24) { throw 'Use Node.js 24 for this build.' }
 if (-not $env:FCCS_PUBLIC_ORIGIN) { $env:FCCS_PUBLIC_ORIGIN = "http://127.0.0.1:$Port" }
+if (-not $env:FCCS_MODE) { $env:FCCS_MODE = 'demo' }
 $probe = [Net.Sockets.TcpClient]::new()
 try { $probe.Connect('127.0.0.1', $Port); throw "Port $Port is already in use. Stop the existing service or choose -Port 3100." }
 catch [Net.Sockets.SocketException] { } finally { $probe.Dispose() }

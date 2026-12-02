@@ -14,7 +14,11 @@ export function production() {
   const mode = process.env.FCCS_MODE;
   if (mode && !["demo", "production"].includes(mode))
     throw new AppError("FCCS_MODE must be demo or production.", 503);
-  return mode === "production";
+  // A deployed Next.js server must not silently expose a demonstration workspace.
+  // Local launchers and synthetic CI explicitly set FCCS_MODE=demo.
+  return (
+    mode === "production" || (!mode && process.env.NODE_ENV === "production")
+  );
 }
 export const usingDatabase = () => Boolean(process.env.FCCS_DATABASE_URL);
 function pool() {

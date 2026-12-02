@@ -55,7 +55,7 @@
         "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
         "timeout": 45000,
         "use": {
-          "baseURL": "http://127.0.0.1:58828",
+          "baseURL": "http://127.0.0.1:3103",
           "channel": "msedge",
           "screenshot": "only-on-failure",
           "trace": "retain-on-failure",
@@ -111,6 +111,74 @@
       "line": 0,
       "specs": [
         {
+          "title": "upload-first screen checks real rows before setup, preserves cents and stays usable on mobile",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 45000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "desktop",
+              "projectName": "desktop",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2251,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-02T18:19:52.087Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "c601ceb5ecfc8efa4a14-1a84e07841c95ce6bd2e",
+          "file": "workflow.spec.ts",
+          "line": 7,
+          "column": 1
+        },
+        {
+          "title": "automatic upload, correction recheck, release and returned-cell comparison work without a rule-building step",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 45000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "desktop",
+              "projectName": "desktop",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 5453,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-02T18:19:55.320Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "c601ceb5ecfc8efa4a14-07adecc79b220982f3a7",
+          "file": "workflow.spec.ts",
+          "line": 26,
+          "column": 1
+        },
+        {
           "title": "source upload rejects invalid UTF-8 and retains BOM bytes in the evidence hash",
           "ok": true,
           "tags": [],
@@ -126,12 +194,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 891,
+                  "duration": 1307,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-23T18:38:51.046Z",
+                  "startTime": "2026-12-02T18:20:00.820Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -141,7 +209,7 @@
           ],
           "id": "c601ceb5ecfc8efa4a14-ea6e1353a17853e3fb24",
           "file": "workflow.spec.ts",
-          "line": 6,
+          "line": 54,
           "column": 1
         },
         {
@@ -160,12 +228,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 2941,
+                  "duration": 8965,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-23T18:38:52.327Z",
+                  "startTime": "2026-12-02T18:20:02.173Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -175,7 +243,7 @@
           ],
           "id": "c601ceb5ecfc8efa4a14-f15d6edcf9b91c785beb",
           "file": "workflow.spec.ts",
-          "line": 40,
+          "line": 88,
           "column": 1
         },
         {
@@ -194,12 +262,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 78,
+                  "duration": 159,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-23T18:38:55.289Z",
+                  "startTime": "2026-12-02T18:20:11.239Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -209,7 +277,7 @@
           ],
           "id": "c601ceb5ecfc8efa4a14-5d20d1d0c534842cb4d6",
           "file": "workflow.spec.ts",
-          "line": 128,
+          "line": 176,
           "column": 1
         },
         {
@@ -228,12 +296,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 1230,
+                  "duration": 3156,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-23T18:38:55.382Z",
+                  "startTime": "2026-12-02T18:20:11.448Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -243,7 +311,7 @@
           ],
           "id": "c601ceb5ecfc8efa4a14-069941e69d8fc803026e",
           "file": "workflow.spec.ts",
-          "line": 154,
+          "line": 202,
           "column": 1
         },
         {
@@ -262,12 +330,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 951,
+                  "duration": 2182,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-23T18:38:56.626Z",
+                  "startTime": "2026-12-02T18:20:14.653Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -277,7 +345,7 @@
           ],
           "id": "c601ceb5ecfc8efa4a14-ce7fb7cc91e62ec47fcf",
           "file": "workflow.spec.ts",
-          "line": 201,
+          "line": 249,
           "column": 1
         },
         {
@@ -296,12 +364,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 358,
+                  "duration": 581,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-23T18:38:57.592Z",
+                  "startTime": "2026-12-02T18:20:16.893Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -311,7 +379,7 @@
           ],
           "id": "c601ceb5ecfc8efa4a14-148ed59ec84936694d85",
           "file": "workflow.spec.ts",
-          "line": 230,
+          "line": 278,
           "column": 1
         }
       ]
@@ -319,9 +387,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-23T18:38:50.077Z",
-    "duration": 8171.985000000001,
-    "expected": 6,
+    "startTime": "2026-12-02T18:19:48.173Z",
+    "duration": 30256.194000000003,
+    "expected": 8,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

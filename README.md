@@ -2,6 +2,8 @@
 
 Prepare, validate, independently approve, and release files for your own FCCS Data Exchange integration. Upload returned FCCS cells to verify the result. This application has **no Oracle connection** and does not request Oracle credentials.
 
+Start on **Automatic validation**: upload files for immediate checks, review exact period/entity/currency totals, resolve findings, download an approved load file and compare an uploaded Oracle return automatically. Custom rules are optional. See [the automatic workflow guide](AUTOMATIC_VALIDATION_GUIDE.md).
+
 The current application is entirely inside `apps/web`: Next.js, TypeScript, an exact BigInt decimal engine, and PostgreSQL in production. **No Docker, Python, Redis or separate API server is needed.** The older Python implementation remains in the repository for reference and independent use; it is not the backend of this interface. Its historical documentation is in `LEGACY_BACKEND.md`.
 
 ## Run it yourself
@@ -12,19 +14,22 @@ Install Node.js **24.x**, open a terminal in this repository, and run:
 cd apps/web
 npm ci
 npm run build
+$env:FCCS_MODE = 'demo'
+$env:FCCS_PUBLIC_ORIGIN = 'http://localhost:3000'
 npm start
 ```
 
-Open `http://localhost:3000`. Choose **Load synthetic example**, then follow **How to use** in the application. Stop the server with Ctrl+C. Node's development mode is also available with `npm run dev`.
+Open `http://localhost:3000`. The home page is **Automatic validation**. For a synthetic walkthrough, open **Close overview**, choose **Load synthetic example**, then follow **How to use** in the application. Stop the server with Ctrl+C. Node's development mode is also available with `npm run dev`.
 
 On Windows you can instead double-click **Start File Workbench.cmd**. This installs dependencies, builds, and starts on loopback. Keep its terminal open. Existing `scripts/start-local.ps1` / `scripts/stop-local.ps1` provide a background start/stop pair using only Node.
 
 The Windows launchers keep npm's cache and temporary build files inside the ignored `runtime/` directory on the project's own drive. On this computer, the working repository is `E:\FCCS\Workspace\outputs\fccs-validation`; open that folder for future Git operations. To keep manual terminal commands on the same drive too, run `. .\scripts\use-project-cache.ps1` from the repository root before running npm. These settings do not change Windows-wide environment variables.
 
-An unset `FCCS_MODE` means **demo**. Use synthetic data only. Demo users can switch between preparer and approver; production disables this and requires separate configured accounts and PostgreSQL. Demo files can disappear on a hosting redeploy. Demo sessions expire after eight hours and an unconfigured session secret changes on server restart.
+A deployed production server defaults to **production** if `FCCS_MODE` is unset. Set `FCCS_MODE=demo` explicitly for synthetic testing; the Windows local launchers do this when no mode is supplied. Demo users can switch between preparer and approver; production disables this and requires separate configured accounts and PostgreSQL. Demo files can disappear on a hosting redeploy. Demo sessions expire after eight hours and an unconfigured session secret changes on server restart.
 
 ## Guides and samples
 
+- **`AUTOMATIC_VALIDATION_GUIDE.md`**: upload-first workflow, automatic rechecks, exact findings, approved releases, return comparison and assurance limits.
 - **`HOSTINGER_GUIDE.md`**: exact GitHub deployment settings, production environment, accounts, database, troubleshooting and rollback.
 - **`FILE_WORKBENCH_GUIDE.md`**: required application information, every CSV layout, step-by-step sample run, mappings, rules, corrections, qualification and Oracle result verification.
 - **`samples/file-workbench/`**: synthetic source, deliberate error, coverage, rates, profile, accepted-layout example, and returned one-cent mismatch. A ZIP is included and is also downloadable from every application page.

@@ -83,7 +83,7 @@ This release compares consolidated cells but does not independently calculate al
 
 ## Custom rules
 
-Open **Validation rules**. A rule can require selected amounts to sum to zero, equal a precise amount, or include a specific member. Enter an ID/name, member filters as JSON, and grouping dimensions. Currency, scenario, year and period grouping is mandatory. Include entity and other dimensions appropriate to your control; avoid unintended netting.
+Custom rules are optional. The home page now provides the [automatic upload and validation workflow](AUTOMATIC_VALIDATION_GUIDE.md), which requires no rule-building step. For additional controls, open **Optional custom rules**. A rule can require selected amounts to sum to zero, equal a precise amount, or include a specific member. Enter an ID/name, member filters as JSON, and grouping dimensions. Currency, scenario, year and period grouping is mandatory. Include entity and other dimensions appropriate to your control; avoid unintended netting.
 
 For example, a sum-zero rule filtering `{"account":["Cash","Equity"]}` and grouping `entity,currency,scenario,year,period` checks those accounts separately by entity. A required-member rule can require `Cash` within each group. Empty required selections block (or fail a required-member check); they do not automatically pass.
 
