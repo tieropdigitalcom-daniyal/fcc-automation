@@ -3,6 +3,27 @@ import type { Page } from "@playwright/test";
 import { sampleFiles, sampleProfile } from "../lib/studio/samples";
 import { createHash } from 'node:crypto';
 const fixtures = sampleFiles();
+test("empty login gateway response reports its endpoint and status", async ({ page }) => {
+  await page.route("**/api/studio/state", (route) => route.fulfill({ status: 401, json: { detail: "Sign in" } }));
+  await page.route("**/api/studio/login", (route) => route.fulfill({ status: 502, body: "" }));
+  await page.goto("/");
+  await page.getByLabel("User ID", { exact: true }).fill("synthetic");
+  await page.getByLabel("Password", { exact: true }).fill("synthetic-test-only");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("empty response to the /api/studio/login request (HTTP 502)");
+});
+test("successful login followed by database failure shows workspace recovery, not another password prompt", async ({ page }) => {
+  let signedIn = false;
+  await page.route("**/api/studio/state", (route) => route.fulfill({ status: signedIn ? 503 : 401, json: { detail: signedIn ? "Database is unreachable." : "Sign in" } }));
+  await page.route("**/api/studio/login", (route) => { signedIn = true; return route.fulfill({ json: { ok: true } }); });
+  await page.goto("/");
+  await page.getByLabel("User ID", { exact: true }).fill("synthetic");
+  await page.getByLabel("Password", { exact: true }).fill("synthetic-test-only");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Workspace unavailable", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Database is unreachable.");
+  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
+});
 test("failed workspace load does not invent a demo identity and can recover", async ({ page }) => {
   await page.route("**/api/studio/state", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "Database connection unavailable." }) }));
   await page.goto("/");

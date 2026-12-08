@@ -28,6 +28,7 @@ import type { Finding, Profile, Rule, Scope } from "../lib/studio/schema";
 import { profileSchema } from "../lib/studio/schema";
 import type { publicState } from "../lib/studio/service";
 import AutomaticView from "./automatic-view";
+import { readApiResponse } from "../lib/studio/client-response";
 type State = ReturnType<typeof publicState>;
 type Page =
   | "automatic"
@@ -315,7 +316,7 @@ export default function Workbench({ section }: { section: string }) {
   }
   async function refresh() {
     const response = await fetch("/api/studio/state", { cache: "no-store" }),
-      data = await response.json();
+      data = await readApiResponse(response, "workspace /api/studio/state");
     if (response.status === 401) {
       stateRef.current = null;
       setState(null);
@@ -376,7 +377,7 @@ export default function Workbench({ section }: { section: string }) {
         headers: { "Content-Type": "application/json", "X-FCCS-CSRF": csrf },
         body: JSON.stringify(payload),
       }),
-      data = await response.json();
+      data = await readApiResponse(response, "/api/studio/" + endpoint);
     if (!response.ok) {
       if (endpoint !== "login" && (response.status === 401 ||
         (response.status === 403 && data.detail === "Security token is invalid. Reload this page."))) {
@@ -423,6 +424,9 @@ export default function Workbench({ section }: { section: string }) {
     try {
       await request(endpoint, payload);
       setPassword("");
+      // Authentication succeeded; a subsequent database failure belongs on the
+      // workspace connection screen, not the password form.
+      if (endpoint === "login") setAuth(false);
       await refresh();
     } catch (e) {
       setError((e as Error).message);
