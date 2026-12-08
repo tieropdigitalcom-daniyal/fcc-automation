@@ -112,6 +112,9 @@ Have a different approver review the configuration and its qualification evidenc
 
 ## 6. Limits and troubleshooting
 
+- **Demo label together with Workspace unavailable:** the earlier interface defaulted to a demo label when the workspace request failed. The session-recovery fix removes that fallback and provides Retry connection. Check the health endpoint for the actual server mode. A production health response does not prove database connectivity.
+- **Security token is invalid:** the updated client refreshes the session without replaying the failed action. Review the refreshed workspace and retry. After a deployment or secret change, reopen the site and sign in again. Keep one stable FCCS_SESSION_SECRET across server instances and restarts.
+- **Database-specific connection error:** the updated server reports recognized network, authentication, permission and TLS error codes without printing credentials. Correct the indicated database setting; do not disable TLS verification. Runtime logs include only the error name and recognized code.
 - **Build cannot find package.json:** set root directory to `apps/web`.
 - **Python / Redis connection refused:** remove old API routing; the current build uses its own Node routes.
 - **Sign-in page fails:** check private environment keys, exact HTTPS public origin, 32+ character secret and valid user JSON. At least two accounts with preparation and approval capabilities are required.

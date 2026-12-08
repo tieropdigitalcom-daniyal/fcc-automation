@@ -262,7 +262,7 @@ export default function Workbench({ section }: { section: string }) {
     stateRef = useRef<State | null>(null);
   const [actor, setActor] = useState<Actor | null>(null),
     [csrf, setCsrf] = useState(""),
-    [mode, setMode] = useState("demo"),
+    [mode, setMode] = useState("unknown"),
     [storage, setStorage] = useState(""),
     [auditValid, setAuditValid] = useState(true);
   const [busy, setBusy] = useState(false),
@@ -317,6 +317,10 @@ export default function Workbench({ section }: { section: string }) {
     const response = await fetch("/api/studio/state", { cache: "no-store" }),
       data = await response.json();
     if (response.status === 401) {
+      stateRef.current = null;
+      setState(null);
+      setActor(null);
+      setCsrf("");
       setAuth(true);
       setMode("production");
       setLoading(false);
@@ -373,7 +377,15 @@ export default function Workbench({ section }: { section: string }) {
         body: JSON.stringify(payload),
       }),
       data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Request failed.");
+    if (!response.ok) {
+      if (endpoint !== "login" && (response.status === 401 ||
+        (response.status === 403 && data.detail === "Security token is invalid. Reload this page."))) {
+        // Refresh the session without replaying a financial mutation.
+        await refresh();
+        throw new Error("Your session changed. Review the refreshed workspace and try the action again.");
+      }
+      throw new Error(data.detail || "Request failed.");
+    }
     return data;
   }
   async function perform(
@@ -1013,6 +1025,19 @@ export default function Workbench({ section }: { section: string }) {
           Accounts are configured by your administrator. No Oracle credentials
           are needed.
         </p>
+      </main>
+    );
+  if (!state)
+    return (
+      <main className="s-login">
+        <h1>Workspace unavailable</h1>
+        <p role="alert">{error || "The server could not open your workspace."}</p>
+        <p>No workspace or account role has been loaded. Check the server connection and retry.</p>
+        <button className="s-button" disabled={busy} onClick={async () => {
+          setBusy(true); setError("");
+          try { await refresh(); } catch (e) { setError((e as Error).message); }
+          finally { setBusy(false); }
+        }}>Retry connection</button>
       </main>
     );
   return (

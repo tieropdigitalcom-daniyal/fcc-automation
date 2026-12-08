@@ -3,6 +3,25 @@ import type { Page } from "@playwright/test";
 import { sampleFiles, sampleProfile } from "../lib/studio/samples";
 import { createHash } from 'node:crypto';
 const fixtures = sampleFiles();
+test("failed workspace load does not invent a demo identity and can recover", async ({ page }) => {
+  await page.route("**/api/studio/state", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "Database connection unavailable." }) }));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Workspace unavailable", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Demo identity")).toHaveCount(0);
+  await expect(page.getByText("Demonstration workspace", { exact: true })).toHaveCount(0);
+  await page.unroute("**/api/studio/state");
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.getByRole("heading", { name: "Automatic validation", exact: true })).toBeVisible();
+});
+
+test("expired security token refreshes the workspace without replaying the action", async ({ page }) => {
+  await page.goto("/overview");
+  let attempts = 0;
+  await page.route("**/api/studio/action", (route) => { attempts++; return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ detail: "Security token is invalid. Reload this page." }) }); });
+  await page.getByRole("button", { name: "Load synthetic example", exact: true }).click();
+  await expect(page.getByText("Your session changed. Review the refreshed workspace and try the action again.", { exact: true })).toBeVisible();
+  expect(attempts).toBe(1);
+});
 
 test("upload-first screen checks real rows before setup, preserves cents and stays usable on mobile", async ({ page }) => {
   const errors: string[] = [];

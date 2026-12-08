@@ -53,10 +53,24 @@ function errorResponse(error: unknown) {
       },
       400,
     );
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "UNKNOWN";
+  const connectionErrors: Record<string, string> = {
+    ENETUNREACH: "Database network is unreachable. Check the provider connection endpoint and hosting network support.",
+    EHOSTUNREACH: "Database host is unreachable. Check the provider connection endpoint.",
+    ENOTFOUND: "Database hostname could not be resolved. Check FCCS_DATABASE_URL.",
+    ECONNREFUSED: "Database connection was refused. Check the database hostname, port and network access.",
+    ETIMEDOUT: "Database connection timed out. Check network access and the database endpoint.",
+    "28P01": "Database authentication failed. Check the database username and password in FCCS_DATABASE_URL.",
+    "42501": "Database permissions are insufficient. The app needs permission to initialize and access its tables and audit trigger.",
+    ERR_INVALID_URL: "FCCS_DATABASE_URL is not a valid connection URL. Use postgresql:// and URL-encode password characters.",
+    SELF_SIGNED_CERT_IN_CHAIN: "Database TLS certificate is not trusted. Configure the provider CA using FCCS_DB_CA; keep TLS verification enabled.",
+    UNABLE_TO_VERIFY_LEAF_SIGNATURE: "Database TLS certificate could not be verified. Configure the provider CA using FCCS_DB_CA.",
+  };
   console.error(
     "FCCS request failed:",
-    error instanceof Error ? error.name : "Unknown error",
+    error instanceof Error ? error.name : "Unknown error", code in connectionErrors ? code : "UNKNOWN",
   );
+  if (connectionErrors[code]) return json({ detail: connectionErrors[code], code }, 503);
   return json(
     {
       detail:
